@@ -177,14 +177,8 @@ export class PostgresPaperAccountTransactions {
     options: PaperAccountTransactionOptions,
     fn: (tx: PaperAccountTransaction) => Promise<T>,
   ): Promise<PaperAccountTransactionResult<T>> {
-    const client = await this.pool.connect();
+    const { client, release } = await this.checkout();
     let tx: ScopedTransaction | null = null;
-    let released = false;
-    const release = (err?: Error) => {
-      if (released) return;
-      released = true;
-      client.release(err);
-    };
     try {
       await this.begin(client);
       const locked = await client.query<{ state_version: string }>(
@@ -246,13 +240,7 @@ export class PostgresPaperAccountTransactions {
   }
 
   async initializeAccount(input: InitializePaperAccountInput): Promise<InitializePaperAccountResult> {
-    const client = await this.pool.connect();
-    let released = false;
-    const release = (err?: Error) => {
-      if (released) return;
-      released = true;
-      client.release(err);
-    };
+    const { client, release } = await this.checkout();
     try {
       await this.begin(client);
       const created = await client.query<{ id: string }>(
@@ -346,6 +334,25 @@ export class PostgresPaperAccountTransactions {
     } finally {
       release();
     }
+  }
+
+  // A connection dropped while checked out emits 'error' on the client; without
+  // a listener that event would crash the process instead of failing the call.
+  private async checkout(): Promise<{ client: PoolClient; release: (err?: Error) => void }> {
+    const client = await this.pool.connect();
+    let broken: Error | undefined;
+    const onClientError = (err: Error) => {
+      broken = err;
+    };
+    client.on('error', onClientError);
+    let released = false;
+    const release = (err?: Error) => {
+      if (released) return;
+      released = true;
+      client.off('error', onClientError);
+      client.release(err ?? broken);
+    };
+    return { client, release };
   }
 
   private async begin(client: PoolClient): Promise<void> {

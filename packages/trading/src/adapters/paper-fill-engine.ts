@@ -10,6 +10,11 @@ import { OptimisticFillModel } from './optimistic-fill-model.js';
 
 const MAX_QUOTE_AGE_MS = 60_000;
 
+export interface PlannedFill {
+  fill: Fill;
+  quoteAsOfMs: number;
+}
+
 export class PaperFillEngine implements FillEngine {
   private readonly fillModel: FillModel;
 
@@ -22,6 +27,10 @@ export class PaperFillEngine implements FillEngine {
   }
 
   async executeOrder(order: Order, venueFilter: VenueId[]): Promise<Fill[]> {
+    return (await this.planOrder(order, venueFilter)).map((planned) => planned.fill);
+  }
+
+  async planOrder(order: Order, venueFilter: VenueId[]): Promise<PlannedFill[]> {
     const decisionAtMs = this.clock.now().getTime();
     const plans: Array<{
       leg: OrderLeg;
@@ -94,8 +103,9 @@ export class PaperFillEngine implements FillEngine {
     }
 
     const now = this.clock.now();
-    return plans.map(
-      (p): Fill => ({
+    return plans.map((p) => ({
+      quoteAsOfMs: p.book.asOfMs as number,
+      fill: {
         id: newFillId(),
         orderId: order.id,
         legIndex: p.leg.index,
@@ -125,8 +135,8 @@ export class PaperFillEngine implements FillEngine {
         underlyingSpotUsd: p.underlyingSpotUsd,
         source: 'paper',
         filledAt: now,
-      }),
-    );
+      },
+    }));
   }
 }
 

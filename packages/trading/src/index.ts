@@ -95,3 +95,32 @@ export {
 export { PostgresOrderRepository } from './adapters/postgres-order-repository.js';
 export { PostgresFillEconomicsRepository } from './adapters/postgres-fill-economics-repository.js';
 export { PostgresPositionRepository } from './adapters/postgres-position-repository.js';
+
+export {
+  AtomicPaperExecutor,
+  type AccountTransactionsPort,
+  type AtomicPaperExecutorDeps,
+  type AtomicSettlementResult,
+  type CommittedOrder,
+  type CommittedTradeTransition,
+  type OrderLegInput,
+  type OrderPlanner,
+  type PaperReadPort,
+  type SettlementEvent,
+  type TradeOpenInput,
+} from './atomic/paper-executor.js';
+export {
+  PaperAccountMissingError,
+  PaperConflictError,
+  type PaperRetryReason,
+  ResetDisabledError,
+  TradeFlatError,
+  TradeNotFoundError,
+} from './atomic/errors.js';
+export {
+  DEFAULT_FRESHNESS_POLICY,
+  ExecutionMarketGateway,
+  type FreshnessPolicy,
+  type MarketInput,
+} from './atomic/market-input.js';
+export type { PlannedFill } from './adapters/paper-fill-engine.js';

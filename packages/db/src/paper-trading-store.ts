@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { PostgresPaperAccountTransactions } from './paper-account-transaction.js';
 
 export interface PaperUserRow {
   id: string;
@@ -58,6 +59,8 @@ export interface PaperFillRow {
   underlyingSpotUsd: number | null;
   source: 'paper' | 'live' | 'settlement';
   filledAt: Date;
+  // Persisted only by atomic writers (0037+); legacy fills read back as null.
+  iv?: number | null;
 }
 
 export interface PaperFillEconomicsRow {
@@ -294,6 +297,10 @@ export class PostgresPaperTradingStore implements PaperTradingStore {
 
   static fromConnectionString(connectionString: string): PostgresPaperTradingStore {
     return new PostgresPaperTradingStore(new Pool({ connectionString }));
+  }
+
+  accountTransactions(): PostgresPaperAccountTransactions {
+    return new PostgresPaperAccountTransactions(this.pool);
   }
 
   async ensureAccount(row: PaperAccountRow): Promise<void> {
@@ -872,7 +879,7 @@ export class PostgresPaperTradingStore implements PaperTradingStore {
   }
 }
 
-interface OrderRowDb {
+export interface OrderRowDb {
   id: string;
   client_order_id: string;
   account_id: string;
@@ -886,7 +893,7 @@ interface OrderRowDb {
   total_debit_usd: string | null;
 }
 
-interface FillRowDb {
+export interface FillRowDb {
   id: string;
   order_id: string;
   leg_index: number;
@@ -915,9 +922,10 @@ interface FillRowDb {
   underlying_spot_usd: string | null;
   source: 'paper' | 'live' | 'settlement';
   filled_at: Date;
+  iv?: string | null;
 }
 
-interface FillEconomicsRowDb {
+export interface FillEconomicsRowDb {
   underlying: string;
   expiry: Date | string;
   strike: string;
@@ -926,7 +934,7 @@ interface FillEconomicsRowDb {
   fees_usd: string;
 }
 
-interface TradeRowDb {
+export interface TradeRowDb {
   id: string;
   account_id: string;
   underlying: string;
@@ -939,14 +947,14 @@ interface TradeRowDb {
   created_at: Date;
 }
 
-interface TradeOrderRowDb {
+export interface TradeOrderRowDb {
   trade_id: string;
   order_id: string;
-  intent: 'open' | 'add' | 'reduce' | 'close' | 'roll';
+  intent: PaperTradeOrderRow['intent'];
   created_at: Date;
 }
 
-interface TradePositionRowDb {
+export interface TradePositionRowDb {
   trade_id: string;
   underlying: string;
   expiry: Date | string;
@@ -960,7 +968,7 @@ interface TradePositionRowDb {
   last_fill_at: Date;
 }
 
-interface TradeNoteRowDb {
+export interface TradeNoteRowDb {
   id: string;
   trade_id: string;
   kind: 'thesis' | 'invalidation' | 'review' | 'note';
@@ -969,7 +977,7 @@ interface TradeNoteRowDb {
   created_at: Date;
 }
 
-interface TradeActivityRowDb {
+export interface TradeActivityRowDb {
   id: string;
   account_id: string;
   trade_id: string | null;
@@ -979,7 +987,7 @@ interface TradeActivityRowDb {
   ts: Date;
 }
 
-interface PositionRowDb {
+export interface PositionRowDb {
   account_id: string;
   underlying: string;
   expiry: Date | string;
@@ -993,7 +1001,7 @@ interface PositionRowDb {
   last_fill_at: Date;
 }
 
-function mapOrderRow(row: OrderRowDb): PaperOrderRow {
+export function mapOrderRow(row: OrderRowDb): PaperOrderRow {
   return {
     id: row.id,
     clientOrderId: row.client_order_id,
@@ -1009,7 +1017,7 @@ function mapOrderRow(row: OrderRowDb): PaperOrderRow {
   };
 }
 
-function mapFillRow(row: FillRowDb): PaperFillRow {
+export function mapFillRow(row: FillRowDb): PaperFillRow {
   const quantity = Number(row.quantity);
   return {
     id: row.id,
@@ -1043,10 +1051,11 @@ function mapFillRow(row: FillRowDb): PaperFillRow {
     underlyingSpotUsd: row.underlying_spot_usd != null ? Number(row.underlying_spot_usd) : null,
     source: row.source,
     filledAt: row.filled_at,
+    iv: row.iv != null ? Number(row.iv) : null,
   };
 }
 
-function mapFillEconomicsRow(row: FillEconomicsRowDb): PaperFillEconomicsRow {
+export function mapFillEconomicsRow(row: FillEconomicsRowDb): PaperFillEconomicsRow {
   return {
     underlying: row.underlying,
     expiry: typeof row.expiry === 'string' ? row.expiry : toIsoDate(row.expiry),
@@ -1057,7 +1066,7 @@ function mapFillEconomicsRow(row: FillEconomicsRowDb): PaperFillEconomicsRow {
   };
 }
 
-function mapTradeRow(row: TradeRowDb): PaperTradeRow {
+export function mapTradeRow(row: TradeRowDb): PaperTradeRow {
   return {
     id: row.id,
     accountId: row.account_id,
@@ -1072,7 +1081,7 @@ function mapTradeRow(row: TradeRowDb): PaperTradeRow {
   };
 }
 
-function mapTradeOrderRow(row: TradeOrderRowDb): PaperTradeOrderRow {
+export function mapTradeOrderRow(row: TradeOrderRowDb): PaperTradeOrderRow {
   return {
     tradeId: row.trade_id,
     orderId: row.order_id,
@@ -1081,7 +1090,7 @@ function mapTradeOrderRow(row: TradeOrderRowDb): PaperTradeOrderRow {
   };
 }
 
-function mapTradePositionRow(row: TradePositionRowDb): PaperTradePositionRow {
+export function mapTradePositionRow(row: TradePositionRowDb): PaperTradePositionRow {
   return {
     tradeId: row.trade_id,
     underlying: row.underlying,
@@ -1097,7 +1106,7 @@ function mapTradePositionRow(row: TradePositionRowDb): PaperTradePositionRow {
   };
 }
 
-function mapTradeNoteRow(row: TradeNoteRowDb): PaperTradeNoteRow {
+export function mapTradeNoteRow(row: TradeNoteRowDb): PaperTradeNoteRow {
   return {
     id: row.id,
     tradeId: row.trade_id,
@@ -1110,7 +1119,7 @@ function mapTradeNoteRow(row: TradeNoteRowDb): PaperTradeNoteRow {
   };
 }
 
-function mapTradeActivityRow(row: TradeActivityRowDb): PaperTradeActivityRow {
+export function mapTradeActivityRow(row: TradeActivityRowDb): PaperTradeActivityRow {
   return {
     id: row.id,
     accountId: row.account_id,
@@ -1122,7 +1131,7 @@ function mapTradeActivityRow(row: TradeActivityRowDb): PaperTradeActivityRow {
   };
 }
 
-function mapPositionRow(row: PositionRowDb): PaperPositionRow {
+export function mapPositionRow(row: PositionRowDb): PaperPositionRow {
   return {
     accountId: row.account_id,
     underlying: row.underlying,

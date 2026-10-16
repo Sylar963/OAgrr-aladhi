@@ -97,6 +97,10 @@
   color: var(--accent-primary);
 }
 
+.accountFooterError {
+  color: var(--color-loss);
+}
+
 .accountFooterButton:disabled {
   opacity: 0.5;
   cursor: default;

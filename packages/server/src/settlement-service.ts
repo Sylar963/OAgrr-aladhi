@@ -7,6 +7,7 @@ import { paperTradingStore } from './trading-services.js';
 
 const SETTLEMENT_HOUR_UTC = 8;
 const SETTLEMENT_MINUTE_UTC = 5;
+const SETTLEMENT_ACTOR = { kind: 'settlement', id: 'settlement-cron' } as const;
 
 let settlementTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -36,10 +37,17 @@ export async function runSettlementOnce(
       log.warn({ accountId }, 'settlement skipped: paper writes halted');
       continue;
     }
-    const result = await settleExpiredPositionsForAccount(accountId, asOf, {
-      resolveSpot: (underlying, expiry) => resolveSettlementSpot(underlying, expiry, asOf, log),
-      log,
-    });
+    let result: Awaited<ReturnType<typeof settleExpiredPositionsForAccount>>;
+    try {
+      result = await settleExpiredPositionsForAccount(accountId, asOf, {
+        actor: SETTLEMENT_ACTOR,
+        resolveSpot: (underlying, expiry) => resolveSettlementSpot(underlying, expiry, asOf, log),
+        log,
+      });
+    } catch (err: unknown) {
+      log.warn({ accountId, err: String(err) }, 'settlement failed for account');
+      continue;
+    }
     if (result.fillsCount > 0) {
       totalFills += result.fillsCount;
       totalAccounts += 1;

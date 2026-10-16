@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const { store, writers, placement, events, fundedEngine } = vi.hoisted(() => {
+const { store, writers, executor, events, fundedEngine } = vi.hoisted(() => {
   const fn = () => vi.fn(async () => {});
   return {
     store: {
@@ -37,7 +37,10 @@ const { store, writers, placement, events, fundedEngine } = vi.hoisted(() => {
       getTradeDetailOrThrow: vi.fn(),
       getPaperOverview: vi.fn(async () => ({})),
     },
-    placement: { place: vi.fn() },
+    executor: {
+      placeOrder: vi.fn(async () => ({ order: null, fills: [], stateVersion: '1' })),
+      initializeAccount: vi.fn(async () => ({ status: 'already_initialized', account: {} })),
+    },
     events: { emitOrder: vi.fn(), emitTrade: vi.fn(), emitActivity: vi.fn() },
     fundedEngine: {
       startRun: vi.fn(),
@@ -50,13 +53,9 @@ const { store, writers, placement, events, fundedEngine } = vi.hoisted(() => {
 
 vi.mock('../../trading-services.js', () => ({
   paperTradingStore: store,
-  orderPlacementService: placement,
   orderRepository: { listOrders: vi.fn(async () => []) },
-  ensureDefaultAccount: vi.fn(async () => {}),
   getAccount: vi.fn(async () => null),
-  resetAccount: vi.fn(async () => {
-    throw new Error('reset must not run');
-  }),
+  requireAtomicPaperExecutor: () => executor,
 }));
 
 vi.mock('../../user-service.js', () => ({
@@ -76,6 +75,7 @@ vi.mock('../../funded-services.js', () => ({
 
 import {
   configurePaperWriteGate,
+  NO_PERSISTENCE_GATE,
   resolvePaperWriteGate,
 } from '../../paper-write-gate.js';
 import { fundedAdminRoute } from '../funded/admin.js';
@@ -140,22 +140,17 @@ async function buildApp() {
   return app;
 }
 
-describe('preparatory Paper write gate', () => {
+describe('Paper write gate', () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
 
   beforeAll(async () => {
     process.env['FUNDED_ADMIN_TOKEN'] = 'admin';
-    configurePaperWriteGate(
-      resolvePaperWriteGate({
-        PAPER_ATOMIC_WRITES_MODE: 'halt',
-        PAPER_ATOMIC_WRITES_CONFIG_VERSION: 'test-halt',
-      }),
-    );
+    configurePaperWriteGate(gate('halt'));
     app = await buildApp();
   });
 
   afterAll(async () => {
-    configurePaperWriteGate(resolvePaperWriteGate({}));
+    configurePaperWriteGate(NO_PERSISTENCE_GATE);
     delete process.env['FUNDED_ADMIN_TOKEN'];
     await app.close();
   });
@@ -179,7 +174,8 @@ describe('preparatory Paper write gate', () => {
         expect(method, `store.${name}`).not.toHaveBeenCalled();
       }
     }
-    expect(placement.place).not.toHaveBeenCalled();
+    expect(executor.placeOrder).not.toHaveBeenCalled();
+    expect(executor.initializeAccount).not.toHaveBeenCalled();
     for (const name of ['createTrade', 'addTradeNote', 'closeTrade', 'reduceTrade'] as const) {
       expect(writers[name]).not.toHaveBeenCalled();
     }
@@ -196,19 +192,54 @@ describe('preparatory Paper write gate', () => {
     expect(writers.listTradeSummaries).toHaveBeenCalledOnce();
   });
 
-  it('legacy mode lets the same mutation reach its writer', async () => {
-    configurePaperWriteGate(resolvePaperWriteGate({}));
+  it('all mode lets the same mutation reach its writer', async () => {
+    configurePaperWriteGate(gate('all'));
     try {
       const res = await app.inject({ method: 'POST', url: '/api/paper/settle-now' });
       expect(res.statusCode).toBe(200);
       expect(writers.settleExpiredPositionsForAccount).toHaveBeenCalledOnce();
     } finally {
-      configurePaperWriteGate(
-        resolvePaperWriteGate({
-          PAPER_ATOMIC_WRITES_MODE: 'halt',
-          PAPER_ATOMIC_WRITES_CONFIG_VERSION: 'test-halt',
-        }),
-      );
+      configurePaperWriteGate(gate('halt'));
+    }
+  });
+
+  it('allowlist admits only listed accounts and never falls back to legacy writes', async () => {
+    try {
+      configurePaperWriteGate(gate('allowlist', 'acct_other'));
+      const blocked = await app.inject({ method: 'POST', url: '/api/paper/orders', payload: ORDER });
+      expect(blocked.statusCode).toBe(503);
+      expect(executor.placeOrder).not.toHaveBeenCalled();
+
+      configurePaperWriteGate(gate('allowlist', 'acct_1'));
+      const allowed = await app.inject({ method: 'POST', url: '/api/paper/orders', payload: ORDER });
+      expect(executor.placeOrder).toHaveBeenCalledOnce();
+      expect(allowed.statusCode).not.toBe(503);
+    } finally {
+      configurePaperWriteGate(gate('halt'));
+    }
+  });
+
+  it('refuses to reset an existing account without writing', async () => {
+    configurePaperWriteGate(gate('all'));
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/paper/account/init',
+        payload: { initialCashUsd: 10_000 },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ error: 'reset_disabled' });
+      expect(store.resetAccount).not.toHaveBeenCalled();
+    } finally {
+      configurePaperWriteGate(gate('halt'));
     }
   });
 });
+
+function gate(mode: 'halt' | 'allowlist' | 'all', allowlist = '') {
+  return resolvePaperWriteGate({
+    PAPER_ATOMIC_WRITES_MODE: mode,
+    PAPER_ATOMIC_WRITES_CONFIG_VERSION: 'test',
+    PAPER_ATOMIC_WRITES_ALLOWLIST: allowlist,
+  });
+}

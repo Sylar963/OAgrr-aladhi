@@ -47,6 +47,8 @@ vi.mock('./trading-services.js', () => ({
 
 vi.mock('./funded-services.js', () => ({ fundedStore: fundedStoreMock }));
 
+vi.mock('./paper-write-gate.js', () => ({ assertPaperWritesAllowed: vi.fn() }));
+
 function fakeReq(headers: Record<string, string>): FastifyRequest {
   return { headers, url: '/api/paper/positions' } as unknown as FastifyRequest;
 }

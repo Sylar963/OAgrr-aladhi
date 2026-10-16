@@ -36,9 +36,14 @@ The package is organized as ports-and-adapters:
 ```
 src/
   book/           Pure domain: Order, Fill, Position, Account, PnL, money, errors
+  atomic/         AtomicPaperExecutor — the only Paper writer the server uses.
+                  Plans outside any transaction, then commits each command
+                  (order, fills, positions, cash, trade rows, notes, activity)
+                  in one account-locked, version-checked Postgres transaction.
   desk/           Application services that compose the domain
-    place-order.ts      OrderPlacementService — accept → fill → persist → ledger
-    apply-fill.ts       Folds one Fill into position + cash ledger atomically
+    place-order.ts      OrderPlacementService — legacy non-atomic path, kept for
+                        legacy-vs-atomic shadow comparison only
+    apply-fill.ts       Folds one Fill into position + cash ledger (legacy path)
     compute-pnl.ts      PnlService — snapshot equity from positions + marks + cash
     portfolio-greeks.ts Stub (returns zeros; real impl deferred)
   gateways/       Ports (interfaces) — Clock, QuoteProvider, FillEngine,

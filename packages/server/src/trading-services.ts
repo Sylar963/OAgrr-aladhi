@@ -13,14 +13,11 @@ import {
 } from '@oggregator/db';
 import {
   ApproximationMarginEngine,
+  AtomicPaperExecutor,
   DEFAULT_ACCOUNT_ID,
-  DEFAULT_ACCOUNT_LABEL,
-  DEFAULT_INITIAL_CASH_USD,
+  ExecutionMarketGateway,
   type FillModel,
-  type MarginEngine,
-  NoopMarginEngine,
   OptimisticFillModel,
-  OrderPlacementService,
   PaperFillEngine,
   PnlService,
   PostgresFillEconomicsRepository,
@@ -31,7 +28,6 @@ import {
   SystemClock,
 } from '@oggregator/trading';
 import { chainEngines } from './chain-engines.js';
-import { assertPaperWritesAllowed } from './paper-write-gate.js';
 
 export const paperTradingStore: PaperTradingStore = process.env['DATABASE_URL']
   ? PostgresPaperTradingStore.fromConnectionString(process.env['DATABASE_URL'])
@@ -70,10 +66,8 @@ const fillEngine = new PaperFillEngine(quoteProvider, clock, fillModel);
 // That mode is intentionally NOT venue-accurate; per-venue portfolio-margin
 // rules will replace it once the formulas land in references/.
 const marginModeEnv = (process.env['PAPER_MARGIN_MODE'] ?? 'noop').toLowerCase();
-const marginEngine: MarginEngine =
-  marginModeEnv === 'approximation'
-    ? new ApproximationMarginEngine(quoteProvider)
-    : new NoopMarginEngine();
+const marginEngine: ApproximationMarginEngine | null =
+  marginModeEnv === 'approximation' ? new ApproximationMarginEngine(quoteProvider) : null;
 
 export const pnlService = new PnlService(
   positionRepository,
@@ -82,65 +76,32 @@ export const pnlService = new PnlService(
   fillEconomicsRepository,
 );
 
-export const orderPlacementService = new OrderPlacementService(
-  orderRepository,
-  positionRepository,
-  fillEngine,
-  clock,
-  { marginEngine, pnlService },
-);
+export const paperAccountTransactions =
+  paperTradingStore instanceof PostgresPaperTradingStore
+    ? paperTradingStore.accountTransactions()
+    : null;
+
+export const atomicPaperExecutor = paperAccountTransactions
+  ? new AtomicPaperExecutor({
+      transactions: paperAccountTransactions,
+      reads: paperTradingStore,
+      fillEngine,
+      market: new ExecutionMarketGateway(quoteProvider),
+      margin: marginEngine,
+      clock,
+    })
+  : null;
+
+export function requireAtomicPaperExecutor(): AtomicPaperExecutor {
+  if (!atomicPaperExecutor) throw new Error('Paper persistence is not configured');
+  return atomicPaperExecutor;
+}
 
 export { fillEconomicsRepository, orderRepository, positionRepository, quoteProvider };
-
-let ensured = false;
-
-export async function ensureDefaultAccount(): Promise<void> {
-  if (ensured) return;
-  if (!paperTradingStore.enabled) {
-    ensured = true;
-    return;
-  }
-  assertPaperWritesAllowed(DEFAULT_ACCOUNT_ID);
-  await positionRepository.ensureAccount(
-    DEFAULT_ACCOUNT_ID,
-    DEFAULT_ACCOUNT_LABEL,
-    DEFAULT_INITIAL_CASH_USD,
-  );
-  ensured = true;
-}
-
-export async function getDefaultAccount(): Promise<PaperAccountRow | null> {
-  return getAccount(DEFAULT_ACCOUNT_ID);
-}
 
 export async function getAccount(accountId: string): Promise<PaperAccountRow | null> {
   if (!paperTradingStore.enabled) return null;
   return paperTradingStore.getAccount(accountId);
-}
-
-export async function resetDefaultAccount(initialCashUsd: number): Promise<PaperAccountRow> {
-  return resetAccount(DEFAULT_ACCOUNT_ID, DEFAULT_ACCOUNT_LABEL, initialCashUsd);
-}
-
-// Reset the specified account: wipes trades/orders/fills/positions/cash-ledger and
-// re-seeds cash with `initialCashUsd`. Used by the per-user `/paper/account/init`
-// endpoint so a logged-in user's Reset button actually clears *their* history,
-// not the shared default account.
-export async function resetAccount(
-  accountId: string,
-  label: string,
-  initialCashUsd: number,
-): Promise<PaperAccountRow> {
-  assertPaperWritesAllowed(accountId);
-  const row: PaperAccountRow = {
-    id: accountId,
-    label,
-    initialCashUsd,
-    createdAt: new Date(),
-  };
-  await paperTradingStore.resetAccount(row);
-  if (accountId === DEFAULT_ACCOUNT_ID) ensured = true;
-  return row;
 }
 
 export { DEFAULT_ACCOUNT_ID } from '@oggregator/trading';

@@ -1,14 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { type FundedStore, NoopFundedStore, PostgresFundedStore } from '@oggregator/db';
 import { FundedEngine } from '@oggregator/funded';
-import type { OrderLeg } from '@oggregator/trading';
 import { assertPaperWritesAllowed } from './paper-write-gate.js';
-import {
-  orderPlacementService,
-  paperTradingStore,
-  pnlService,
-  positionRepository,
-} from './trading-services.js';
+import { pnlService, requireAtomicPaperExecutor } from './trading-services.js';
+
+const FUNDED_ACTOR = { kind: 'funded', id: 'funded-engine' } as const;
 
 const databaseUrl = process.env['DATABASE_URL'];
 
@@ -23,31 +19,20 @@ export function isFundedEnabled(): boolean {
 
 async function ensureFundedAccount(accountId: string, initialCashUsd: number): Promise<void> {
   assertPaperWritesAllowed(accountId);
-  await paperTradingStore.ensureAccount({
+  await requireAtomicPaperExecutor().initializeAccount({
     id: accountId,
     label: `Funded ${accountId}`,
     initialCashUsd,
     createdAt: new Date(),
+    actor: FUNDED_ACTOR,
   });
 }
 
+// A Paper commit followed by a funded-store failure is a cross-store workflow
+// failure; the engine must not resubmit the close automatically.
 async function closeAllFundedPositions(accountId: string): Promise<void> {
   assertPaperWritesAllowed(accountId);
-  const open = await positionRepository.listPositions(accountId);
-  const legs: Array<Omit<OrderLeg, 'index'>> = open
-    .filter((pos) => pos.netQuantity !== 0)
-    .map((pos) => ({
-      side: pos.netQuantity > 0 ? 'sell' : 'buy',
-      optionRight: pos.key.optionRight,
-      underlying: pos.key.underlying,
-      expiry: pos.key.expiry,
-      strike: pos.key.strike,
-      quantity: Math.abs(pos.netQuantity),
-      quantityUnit: 'base',
-      preferredVenues: null,
-    }));
-  if (legs.length === 0) return;
-  await orderPlacementService.place({ accountId, legs, venueFilter: [] });
+  await requireAtomicPaperExecutor().closeAllPositions({ accountId, actor: FUNDED_ACTOR });
 }
 
 export const fundedEngine = new FundedEngine({

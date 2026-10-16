@@ -33,9 +33,8 @@ vi.mock('./funded-services.js', () => ({
   isFundedEnabled: () => true,
 }));
 
-const { configurePaperWriteGate, resolvePaperWriteGate, PaperWritesHaltedError } = await import(
-  './paper-write-gate.js'
-);
+const { configurePaperWriteGate, NO_PERSISTENCE_GATE, resolvePaperWriteGate, PaperWritesHaltedError } =
+  await import('./paper-write-gate.js');
 const { runSettlementOnce } = await import('./settlement-service.js');
 const { runFundedSettlement } = await import('./funded-settlement-job.js');
 const { getUserByToken } = await import('./user-service.js');
@@ -52,7 +51,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  configurePaperWriteGate(resolvePaperWriteGate({}));
+  configurePaperWriteGate(NO_PERSISTENCE_GATE);
 });
 
 beforeEach(() => {

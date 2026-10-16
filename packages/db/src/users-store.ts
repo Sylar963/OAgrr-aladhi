@@ -124,17 +124,30 @@ export class PostgresUsersStore implements UsersStore {
         return updated.rows[0] ? mapRow(updated.rows[0]) : null;
       }
 
+      const userId = existingRow?.id ?? `usr_${crypto.randomUUID()}`;
       await client.query(
-        `INSERT INTO paper_accounts (id, label, initial_cash_usd, created_at)
-         VALUES ($1, $2, $3, $4)`,
+        `INSERT INTO paper_accounts (id, label, initial_cash_usd, created_at, state_version)
+         VALUES ($1, $2, $3, $4, 0)`,
         [input.accountId, input.accountLabel, input.initialCashUsd, input.createdAt],
       );
-      await client.query(
-        `INSERT INTO paper_cash_ledger (account_id, delta_usd, reason, ref_id, ts)
-         VALUES ($1, $2, 'init', NULL, $3)`,
-        [input.accountId, input.initialCashUsd, input.createdAt],
+      const activity = await client.query<{ id: string }>(
+        `INSERT INTO paper_trade_activity
+           (account_id, trade_id, kind, summary, payload, ts, account_state_version, actor_kind, actor_id)
+         VALUES ($1, NULL, 'account_initialized', 'Paper account initialized', $2::jsonb, $3, 0, 'auth', $4)
+         RETURNING id::text AS id`,
+        [
+          input.accountId,
+          JSON.stringify({ initialCashUsd: input.initialCashUsd }),
+          input.createdAt,
+          userId,
+        ],
       );
-      const userId = existingRow?.id ?? `usr_${crypto.randomUUID()}`;
+      await client.query(
+        `INSERT INTO paper_cash_ledger
+           (account_id, delta_usd, reason, ref_id, ts, account_state_version, actor_kind, actor_id)
+         VALUES ($1, $2, 'init', $3, $4, 0, 'auth', $5)`,
+        [input.accountId, input.initialCashUsd, activity.rows[0]!.id, input.createdAt, userId],
+      );
       const provisioned = existingRow
         ? await client.query<UsersRowDb>(
             `UPDATE users

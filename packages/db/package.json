@@ -6,7 +6,8 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./dist/index.js"
+    ".": "./dist/index.js",
+    "./test-support": "./dist/test-support/pg-harness.js"
   },
   "scripts": {
     "build": "tsc",
@@ -17,7 +18,8 @@
     "migrate": "node --env-file-if-exists=../../.env dist/migrate.js",
     "migrate:tradfi": "node --env-file-if-exists=../../.env dist/migrate.js tradfi",
     "portfolio-assistant:invite": "node --env-file-if-exists=../../.env dist/create-portfolio-assistant-invite.js",
-    "seed:sample": "node --env-file-if-exists=../../.env dist/seed-sample.js"
+    "seed:sample": "node --env-file-if-exists=../../.env dist/seed-sample.js",
+    "test:pg": "vitest run --config vitest.pg.config.ts"
   },
   "dependencies": {
     "pg": "8.20.0",

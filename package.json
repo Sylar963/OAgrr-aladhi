@@ -23,6 +23,7 @@
     "check": "biome check .",
     "typecheck": "pnpm -r --filter @oggregator/protocol --filter @oggregator/db --filter @oggregator/core --filter @oggregator/trading --filter @oggregator/funded build && pnpm -r typecheck",
     "test": "pnpm -r --filter @oggregator/protocol --filter @oggregator/db --filter @oggregator/core --filter @oggregator/trading --filter @oggregator/funded build && pnpm -r test:run",
+    "test:pg": "pnpm -r --filter @oggregator/protocol --filter @oggregator/db --filter @oggregator/core --filter @oggregator/trading build && pnpm -r --if-present test:pg",
     "test:landing": "pnpm --filter @oggregator/landing test:run",
     "precommit": "pnpm typecheck && pnpm test"
   },

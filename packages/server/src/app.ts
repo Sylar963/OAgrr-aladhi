@@ -43,6 +43,7 @@ import {
   shortStraddleSnapshotStore,
   tradeStore,
 } from './services.js';
+import { paperWriteGateHealth } from './paper-write-gate.js';
 import { paperTradingStore, venueCredentialsStore } from './trading-services.js';
 import { VenueCredentialCipher } from './venue-credential-cipher.js';
 import { allowedOrigins, reportOnlyCsp, trustedProxies } from './security-configuration.js';
@@ -192,6 +193,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   startSocialServices();
   bindAssistantMarketData(app);
   app.addHook('onListen', async () => {
+    app.log.info({ paperWrites: paperWriteGateHealth() }, 'paper write gate configured');
     await startAssistantMcpFromEnv(app.log);
   });
 

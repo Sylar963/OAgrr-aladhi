@@ -42,6 +42,7 @@ import {
 } from '../../trading-services.js';
 import { activityToDto, fillToDto, orderToDto, tradeNoteToDto } from './mappers.js';
 import { paperEvents } from './events.js';
+import { assertPaperWritesAllowed } from '../../paper-write-gate.js';
 import type { AuthenticatedUser } from '../../user-service.js';
 
 type TradeIntent = 'open' | 'add' | 'reduce' | 'close' | 'roll';
@@ -78,6 +79,7 @@ interface LegMarketData {
 
 export async function createTrade(input: CreatePaperTradeRequest, accountId?: string): Promise<CreateTradeResult> {
   const account = accountId ?? DEFAULT_ACCOUNT_ID;
+  assertPaperWritesAllowed(account);
   await ensureDefaultAccount();
   const result = await placePaperOrder(input.order, account);
   const now = result.order.filledAt ?? result.order.submittedAt;
@@ -201,6 +203,7 @@ export async function addTradeNote(
   if (accountId && trade.accountId !== accountId) {
     throw new Error('Trade not found');
   }
+  assertPaperWritesAllowed(trade.accountId);
   await appendTradeNote(trade.accountId, tradeId, request, new Date());
   return getTradeDetailOrThrow(tradeId, accountId);
 }
@@ -248,6 +251,7 @@ async function executeTradeAction(
   fraction: number,
   accountId: string,
 ): Promise<ExecuteTradeActionResult> {
+  assertPaperWritesAllowed(accountId);
   await ensureDefaultAccount();
   const trade = await paperTradingStore.getTrade(tradeId);
   if (!trade) {
@@ -846,6 +850,7 @@ export async function settleExpiredPositionsForAccount(
   asOf: Date,
   resolvers: SettlementResolvers,
 ): Promise<SettlementRunResult> {
+  assertPaperWritesAllowed(accountId);
   const expired = await paperTradingStore.listExpiredOpenPositions(accountId, asOf);
   if (expired.length === 0) {
     return { fillsCount: 0, settledTradeIds: [], skipped: [] };

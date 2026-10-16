@@ -31,6 +31,7 @@ import {
   SystemClock,
 } from '@oggregator/trading';
 import { chainEngines } from './chain-engines.js';
+import { assertPaperWritesAllowed } from './paper-write-gate.js';
 
 export const paperTradingStore: PaperTradingStore = process.env['DATABASE_URL']
   ? PostgresPaperTradingStore.fromConnectionString(process.env['DATABASE_URL'])
@@ -99,6 +100,7 @@ export async function ensureDefaultAccount(): Promise<void> {
     ensured = true;
     return;
   }
+  assertPaperWritesAllowed(DEFAULT_ACCOUNT_ID);
   await positionRepository.ensureAccount(
     DEFAULT_ACCOUNT_ID,
     DEFAULT_ACCOUNT_LABEL,
@@ -129,6 +131,7 @@ export async function resetAccount(
   label: string,
   initialCashUsd: number,
 ): Promise<PaperAccountRow> {
+  assertPaperWritesAllowed(accountId);
   const row: PaperAccountRow = {
     id: accountId,
     label,

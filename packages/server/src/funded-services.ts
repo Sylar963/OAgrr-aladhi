@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type FundedStore, NoopFundedStore, PostgresFundedStore } from '@oggregator/db';
 import { FundedEngine } from '@oggregator/funded';
 import type { OrderLeg } from '@oggregator/trading';
+import { assertPaperWritesAllowed } from './paper-write-gate.js';
 import {
   orderPlacementService,
   paperTradingStore,
@@ -21,6 +22,7 @@ export function isFundedEnabled(): boolean {
 }
 
 async function ensureFundedAccount(accountId: string, initialCashUsd: number): Promise<void> {
+  assertPaperWritesAllowed(accountId);
   await paperTradingStore.ensureAccount({
     id: accountId,
     label: `Funded ${accountId}`,
@@ -30,6 +32,7 @@ async function ensureFundedAccount(accountId: string, initialCashUsd: number): P
 }
 
 async function closeAllFundedPositions(accountId: string): Promise<void> {
+  assertPaperWritesAllowed(accountId);
   const open = await positionRepository.listPositions(accountId);
   const legs: Array<Omit<OrderLeg, 'index'>> = open
     .filter((pos) => pos.netQuantity !== 0)

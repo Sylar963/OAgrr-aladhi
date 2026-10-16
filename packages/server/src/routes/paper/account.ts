@@ -2,6 +2,7 @@ import { InitPaperAccountRequestSchema, type PaperAccountDto } from '@oggregator
 import { DEFAULT_ACCOUNT_LABEL, DEFAULT_INITIAL_CASH_USD } from '@oggregator/trading';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { getAccount, paperTradingStore, resetAccount } from '../../trading-services.js';
+import { paperWritesAllowed, sendPaperWritesHalted } from '../../paper-write-gate.js';
 import { resolveScope } from './scope.js';
 
 function persistenceUnavailable() {
@@ -35,6 +36,7 @@ export async function paperAccountRoute(app: FastifyInstance) {
     }
     const id = await resolveScope(req, reply);
     if (id === null) return reply;
+    if (!paperWritesAllowed(id)) return sendPaperWritesHalted(reply);
     const label = fallbackLabel(req);
     const account = await resetAccount(id, label, parsed.data.initialCashUsd);
     return toDto(account, id, label);

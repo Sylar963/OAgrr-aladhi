@@ -1,5 +1,6 @@
 import { fetchGateioSettlement } from '@oggregator/core';
 import type { FastifyBaseLogger } from 'fastify';
+import { paperWritesAllowed } from './paper-write-gate.js';
 import { settleExpiredPositionsForAccount } from './routes/paper/workspace.js';
 import { spotService } from './services.js';
 import { paperTradingStore } from './trading-services.js';
@@ -31,6 +32,10 @@ export async function runSettlementOnce(
   let totalFills = 0;
   let totalAccounts = 0;
   for (const accountId of accountIds) {
+    if (!paperWritesAllowed(accountId)) {
+      log.warn({ accountId }, 'settlement skipped: paper writes halted');
+      continue;
+    }
     const result = await settleExpiredPositionsForAccount(accountId, asOf, {
       resolveSpot: (underlying, expiry) => resolveSettlementSpot(underlying, expiry, asOf, log),
       log,

@@ -5,6 +5,7 @@ import {
 } from '@oggregator/protocol';
 import type { FastifyInstance } from 'fastify';
 import { paperTradingStore } from '../../trading-services.js';
+import { paperWritesAllowed, sendPaperWritesHalted } from '../../paper-write-gate.js';
 import { paperEvents } from './events.js';
 import { fillToDto, orderToDto } from './mappers.js';
 import { resolveScope } from './scope.js';
@@ -76,6 +77,7 @@ export async function paperTradesRoute(app: FastifyInstance) {
     }
     const accountId = await resolveScope(req, reply);
     if (accountId === null) return reply;
+    if (!paperWritesAllowed(accountId)) return sendPaperWritesHalted(reply);
     const result = await createTrade(parsed.data, accountId);
     paperEvents.emitOrder(orderToDto(result.order), result.fills.map(fillToDto));
     paperEvents.emitTrade(result.trade);
@@ -101,6 +103,7 @@ export async function paperTradesRoute(app: FastifyInstance) {
     }
     const accountId = await resolveScope(req, reply);
     if (accountId === null) return reply;
+    if (!paperWritesAllowed(accountId)) return sendPaperWritesHalted(reply);
     try {
       const trade = await addTradeNote(req.params.tradeId, parsed.data, accountId);
       paperEvents.emitTrade(trade);
@@ -124,6 +127,7 @@ export async function paperTradesRoute(app: FastifyInstance) {
     }
     const accountId = await resolveScope(req, reply);
     if (accountId === null) return reply;
+    if (!paperWritesAllowed(accountId)) return sendPaperWritesHalted(reply);
     try {
       const result = await closeTrade(req.params.tradeId, accountId);
       paperEvents.emitOrder(orderToDto(result.order), result.fills.map(fillToDto));
@@ -155,6 +159,7 @@ export async function paperTradesRoute(app: FastifyInstance) {
     }
     const accountId = await resolveScope(req, reply);
     if (accountId === null) return reply;
+    if (!paperWritesAllowed(accountId)) return sendPaperWritesHalted(reply);
     try {
       const result = await reduceTrade(req.params.tradeId, parsed.data.fraction, accountId);
       paperEvents.emitOrder(orderToDto(result.order), result.fills.map(fillToDto));

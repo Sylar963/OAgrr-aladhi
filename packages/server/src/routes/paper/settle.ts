@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { resolveSettlementSpot } from '../../settlement-service.js';
 import { paperTradingStore } from '../../trading-services.js';
+import { paperWritesAllowed, sendPaperWritesHalted } from '../../paper-write-gate.js';
 import { resolveScope } from './scope.js';
 import { settleExpiredPositionsForAccount } from './workspace.js';
 
@@ -16,6 +17,7 @@ export async function paperSettleRoute(app: FastifyInstance) {
     }
     const accountId = await resolveScope(req, reply);
     if (accountId === null) return reply;
+    if (!paperWritesAllowed(accountId)) return sendPaperWritesHalted(reply);
     const asOf = new Date();
 
     const result = await settleExpiredPositionsForAccount(accountId, asOf, {

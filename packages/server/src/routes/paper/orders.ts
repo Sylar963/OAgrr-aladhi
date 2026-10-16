@@ -14,6 +14,7 @@ import {
   orderRepository,
   paperTradingStore,
 } from '../../trading-services.js';
+import { paperWritesAllowed, sendPaperWritesHalted } from '../../paper-write-gate.js';
 import { paperEvents } from './events.js';
 import { fillToDto, orderToDto } from './mappers.js';
 import { resolveScope } from './scope.js';
@@ -35,6 +36,7 @@ export async function paperOrdersRoute(app: FastifyInstance) {
 
     const accountId = await resolveScope(req, reply);
     if (accountId === null) return reply;
+    if (!paperWritesAllowed(accountId)) return sendPaperWritesHalted(reply);
     await ensureDefaultAccount();
 
     try {

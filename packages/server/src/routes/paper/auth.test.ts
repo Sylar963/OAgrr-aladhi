@@ -3,11 +3,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = {
   syncResult: null as { accountId: string; clerkUserId: string } | null,
+  syncError: null as Error | null,
 };
 
 vi.mock('../../user-service.js', () => ({
   getUserByToken: vi.fn(async () => null),
-  syncUser: vi.fn(async () => state.syncResult),
+  syncUser: vi.fn(async () => {
+    if (state.syncError) throw state.syncError;
+    return state.syncResult;
+  }),
 }));
 
 vi.mock('../../derive-position-store.js', () => ({
@@ -20,6 +24,7 @@ vi.mock('../../thalex-position-store.js', () => ({
 beforeEach(() => {
   vi.resetModules();
   state.syncResult = null;
+  state.syncError = null;
 });
 
 async function buildApp() {
@@ -49,6 +54,20 @@ describe('POST /api/paper/auth/sync', () => {
     const app = await buildApp();
     const res = await app.inject({ method: 'POST', url: '/api/paper/auth/sync' });
     expect(res.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it('503s when first sign-in provisioning is halted', async () => {
+    const { PaperWritesHaltedError } = await import('../../paper-write-gate.js');
+    state.syncError = new PaperWritesHaltedError();
+    const app = await buildApp();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/paper/auth/sync',
+      headers: { authorization: 'Bearer good' },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ error: 'paper_writes_halted' });
     await app.close();
   });
 });

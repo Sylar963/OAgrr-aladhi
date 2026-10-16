@@ -17,6 +17,7 @@
     "test:run": "vitest run",
     "migrate": "node --env-file-if-exists=../../.env dist/migrate.js",
     "migrate:tradfi": "node --env-file-if-exists=../../.env dist/migrate.js tradfi",
+    "preflight:paper-atomic": "node --env-file-if-exists=../../.env dist/paper-atomic-preflight-cli.js",
     "portfolio-assistant:invite": "node --env-file-if-exists=../../.env dist/create-portfolio-assistant-invite.js",
     "seed:sample": "node --env-file-if-exists=../../.env dist/seed-sample.js",
     "test:pg": "vitest run --config vitest.pg.config.ts"

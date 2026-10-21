@@ -13,6 +13,7 @@ import {
   useTrade,
   useTrades,
 } from './hooks/queries';
+import TradeFollowSection from './follow/TradeFollowSection';
 import PaperHelpPopover from './PaperHelpPopover';
 import styles from './PaperTraderPanel.module.css';
 
@@ -185,6 +186,8 @@ export default function PaperTraderPanel({
                 />
               </div>
             </div>
+
+            <TradeFollowSection tradeId={liveTrade.id} live={liveTrade.status === 'open'} />
 
             <div className={styles.section}>
               <div className={styles.sectionHeader}>Position risk</div>

@@ -1,5 +1,6 @@
 import { getClerkToken } from '@lib/clerk-token';
 import { fetchJson } from '@lib/http';
+import { type PaperTradeFollowDto, PaperTradeFollowSchema } from '@oggregator/protocol';
 import type {
   CreatePaperTradeNoteRequest,
   CreatePaperTradeRequest,
@@ -118,6 +119,14 @@ export function getTrades(
 
 export function getTrade(tradeId: string): Promise<PaperTradeDetailDto> {
   return fetchJson(`/paper/trades/${tradeId}`, paperScopeHeaders());
+}
+
+export async function getTradeFollow(tradeId: string): Promise<PaperTradeFollowDto> {
+  const raw = await fetchJson<unknown>(
+    `/paper/trades/${encodeURIComponent(tradeId)}/followed`,
+    paperScopeHeaders(),
+  );
+  return PaperTradeFollowSchema.parse(raw);
 }
 
 export function getActivity(

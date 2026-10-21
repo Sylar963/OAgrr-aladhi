@@ -16,6 +16,7 @@ import {
   initPaperAccount,
   placeOrder,
   reduceTrade,
+  getTradeFollow,
 } from '../api';
 
 export const QKEY = {
@@ -103,6 +104,17 @@ export function useTrade(tradeId: string | null) {
     queryKey: [...QKEY.trade(session.accountId), tradeId],
     queryFn: () => getTrade(tradeId!),
     enabled: session.enabled && tradeId != null,
+  });
+}
+
+// Marks land every 10 minutes; a one-minute poll shows each soon after it is written.
+export function useTradeFollow(tradeId: string | null, live: boolean) {
+  const session = usePaperSession();
+  return useQuery({
+    queryKey: [...QKEY.trade(session.accountId), tradeId, 'followed'],
+    queryFn: () => getTradeFollow(tradeId!),
+    enabled: session.enabled && tradeId != null,
+    refetchInterval: live ? 60_000 : false,
   });
 }
 

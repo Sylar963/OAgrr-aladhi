@@ -604,3 +604,8 @@ export {
   type ThesisView,
   ThesisViewSchema,
 } from './thesis.js';
+export {
+  PAPER_TRADE_FOLLOW_SAMPLE_MS,
+  PaperTradeFollowSchema,
+  type PaperTradeFollowDto,
+} from './paper-follow.js';

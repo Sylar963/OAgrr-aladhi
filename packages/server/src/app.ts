@@ -46,6 +46,7 @@ import {
   shortStraddleSnapshotStore,
   tradeStore,
 } from './services.js';
+import { paperTradeMarkStore } from './paper-trade-follow-services.js';
 import { paperTradingStore, venueCredentialsStore } from './trading-services.js';
 import { cipherFromEnv } from './venue-credential-cipher.js';
 import { allowedOrigins, reportOnlyCsp, trustedProxies } from './security-configuration.js';
@@ -238,6 +239,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     await venueIvHistoryStore.dispose();
     await tradeStore.dispose();
     await venueCredentialsStore.dispose();
+    await paperTradeMarkStore.dispose();
     await paperTradingStore.dispose();
     disposeRuntimeMetrics();
   });

@@ -94,6 +94,7 @@ import { NewsArchive } from './news-archive.js';
 import { NewsPinStore } from './news-pins.js';
 import { NewsRelevanceEngine } from './news-relevance.js';
 import { createNewsRuntimeFromEnv, type NewsRuntime } from './news-service.js';
+import { disposePaperTradeFollower, startPaperTradeFollower } from './paper-trade-follow-services.js';
 import { disposeSettlementJob, startSettlementJob } from './settlement-service.js';
 import { ShortStraddleSnapshotService } from './short-straddle-snapshot-service.js';
 
@@ -717,6 +718,7 @@ export async function bootstrapServices(log: FastifyBaseLogger) {
 
   startIvHistoryStorageAlarm(log);
   startSettlementJob(log);
+  startPaperTradeFollower(log, (underlying) => spotService.getSnapshot(underlying)?.lastPrice ?? null);
 
   newsService = createNewsRuntimeFromEnv(process.env, log, newsArchive);
   if (newsService) {
@@ -748,6 +750,7 @@ export function disposeServiceStores(): void {
   breakEvenService.dispose();
   newsService?.dispose();
   disposeSettlementJob();
+  disposePaperTradeFollower();
 }
 
 function createOiSnapshotStore(connectionString: string): OiSnapshotStore {

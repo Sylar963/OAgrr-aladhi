@@ -223,3 +223,13 @@ export {
   type ThesisLoadQuery,
   type ThesisStore,
 } from './thesis-store.js';
+export type {
+  PaperTradeMarkLeg,
+  PaperTradeMarkStore,
+  PersistedPaperTradeMark,
+} from './paper-trade-mark-store.js';
+export { NoopPaperTradeMarkStore, PostgresPaperTradeMarkStore } from './paper-trade-mark-store.js';
+export {
+  DeferredPaperTradeMarkStore,
+  type DeferredPaperTradeMarkOptions,
+} from './deferred-paper-trade-mark-store.js';

@@ -147,6 +147,7 @@ export abstract class SdkBaseAdapter extends BaseAdapter {
   protected marketsLoaded = false;
   protected requestRefCounts = new Map<string, number>();
   protected handlerRefCounts = new Map<StreamHandlers, number>();
+  private lastExchangeHealth: VenueStatus | null = null;
   // `${base}:${expiry}` keys with a live delta subscriber. Surface-coverage pins keep
   // upstream subscriptions for chains nobody streams; their quotes skip delta building.
   private readonly deltaChainRefCounts = new Map<string, number>();
@@ -420,6 +421,7 @@ export abstract class SdkBaseAdapter extends BaseAdapter {
     }
 
     handlers.onStatus({ venue: this.venue, state: 'connected', ts: Date.now() });
+    if (this.lastExchangeHealth != null) handlers.onStatus(this.lastExchangeHealth);
 
     const deltaChainKeys = [...new Set(matching.map((inst) => `${inst.base}:${inst.expiry}`))];
     this.retainDeltaChains(deltaChainKeys);
@@ -578,6 +580,7 @@ export abstract class SdkBaseAdapter extends BaseAdapter {
     const status: VenueStatus = { venue: this.venue, state, ts: Date.now() };
     if (message != null) status.message = message;
     if (health != null) status.health = health;
+    if (health != null) this.lastExchangeHealth = status;
     for (const h of this.deltaHandlers) {
       h.onStatus(status);
     }

@@ -93,6 +93,21 @@ The production API origin is **https://api.oggregator.xyz**. The landing and app
 separate frontends. Public market/news reads require no bearer token; account endpoints retain
 Clerk authentication. Use HTTPS/WSS from external hosts and validate JSON responses before use.
 
+| Consumer checklist | Availability |
+| --- | --- |
+| Raw headlines, source links, classification and observed revisions | `/api/news/events` and `/ws/news` |
+| Publication, upstream and local receive timestamps | Included in news observations; upstream semantics remain explicit |
+| Durable news resume cursor and retention/gap detection | Available; latest-N upstream collection cannot guarantee complete history |
+| Options chain, native symbols, contract units, quotes, IV and Greeks | `/api/bot/market`; inspect per-instrument quality and missing fields |
+| Scoped venue restrictions, transport and data freshness | `venueHealth` in market/depth responses and chain WebSocket messages |
+| Native and normalized depth across nine venues | `/api/bot/depth`; limited public snapshots, with explicit age and book-state checks |
+| Literal actual/forecast/previous/revised headline figures | `/api/news/macro`; missing figures stay null and reports are unverified |
+| Structured scheduled calendar and verified consensus | Not connected; Finnhub entitlement/source remains to be established |
+| Prospective external-host capture | `scripts/record-bot-data.mjs`; records news and chain frames going forward |
+| Complete historical quote/depth archive | Unavailable; capture does not reconstruct missing history |
+| Directional sentiment, affected assets and source verification | Not supplied by this feed; GOOD/BAD are classification labels |
+| Trading account balances, margin, actual fees and orders | Obtain from the bot's execution venue |
+
 | Endpoint | Contract and behavior |
 | --- | --- |
 | `GET /api/bot/status` | Feed health, news cursor/retention, endpoint discovery, access limits and explicit capability gaps |

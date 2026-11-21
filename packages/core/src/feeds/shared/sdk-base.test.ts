@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SdkBaseAdapter, type CachedInstrument, type LiveQuote } from './sdk-base.js';
-import type { ChainRequest, VenueOptionChain } from '../../core/types.js';
+import type { ChainRequest, VenueOptionChain, VenueStatus } from '../../core/types.js';
 import type { StreamHandlers, VenueCapabilities } from './types.js';
 import type { VenueId } from '../../types/common.js';
 import { EMPTY_GREEKS } from '../../core/types.js';
@@ -45,6 +45,10 @@ class TestSdkAdapter extends SdkBaseAdapter {
 
   publish(updates: Array<{ exchangeSymbol: string; quote: LiveQuote }>): void {
     this.emitQuoteUpdates(updates);
+  }
+
+  publishHealth(health: NonNullable<VenueStatus['health']>): void {
+    this.emitStatus(health.exchangeState, 'exchange status', health);
   }
 
   normalize(raw: number | null, instrument: CachedInstrument) {
@@ -107,6 +111,26 @@ function createQuote(timestamp: number): LiveQuote {
 }
 
 describe('SdkBaseAdapter', () => {
+  it('replays retained exchange health immediately to a new subscription', async () => {
+    const adapter = new TestSdkAdapter();
+    adapter.addInstrument(createInstrument('BTC-260327-70000-C', 70_000));
+    const health: NonNullable<VenueStatus['health']> = {
+      code: 'index-lock',
+      scope: 'indices',
+      affectedIndices: ['sol_eth'],
+      exchangeState: 'degraded',
+    };
+    adapter.publishHealth(health);
+    const onStatus = vi.fn<(status: VenueStatus) => void>();
+    const release = await adapter.subscribe(
+      { underlying: 'BTC', expiry: '2026-03-27' },
+      { onDelta: vi.fn(), onStatus },
+    );
+    expect(onStatus.mock.calls.map(([status]) => status.state)).toEqual(['connected', 'degraded']);
+    expect(onStatus.mock.lastCall?.[0].health).toEqual(health);
+    await release();
+  });
+
   it('fans out one batched delta callback for multiple quote updates', () => {
     const adapter = new TestSdkAdapter();
     adapter.addInstrument(createInstrument('BTC-260327-70000-C', 70_000));

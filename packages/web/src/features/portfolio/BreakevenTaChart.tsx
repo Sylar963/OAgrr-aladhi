@@ -107,6 +107,7 @@ const messages = defineMessages(
     entries: 'Entries',
     entriesShown: '{shown} of {n} open structures',
     entriesNone: 'no open structures',
+    entriesHint: 'Entries with verified dates in the loaded candle range. Venue entries require recorded opening fills.',
     opened: 'Opened {v}',
     spotAtEntry: 'Spot at fill {v}',
     spotApprox: 'Spot ≈ {v} (candle close, no fill anchor)',
@@ -142,6 +143,7 @@ const messages = defineMessages(
     entries: 'Entradas',
     entriesShown: '{shown} de {n} estructuras abiertas',
     entriesNone: 'sin estructuras abiertas',
+    entriesHint: 'Entradas con fechas verificadas en el rango de velas cargado. Las entradas de exchanges requieren fills de apertura registrados.',
     opened: 'Abierta {v}',
     spotAtEntry: 'Spot en el fill {v}',
     spotApprox: 'Spot ≈ {v} (cierre de vela, sin ancla de fill)',
@@ -372,12 +374,15 @@ export default function BreakevenTaChart({
     () => strategyEntries(strategies, positions, underlying),
     [strategies, positions, underlying],
   );
+  const openStructureCount = strategies.filter((group) => group.underlying === underlying).length;
   const placedEntries = useMemo(() => {
     const candles = candleData?.candles ?? [];
     const timestamps = candles.map((c) => c.timestamp);
     const placed: PlacedEntry[] = [];
     for (const entry of entries) {
-      const candle = candles[candleIndexAt(timestamps, entry.openedAtMs)];
+      const candle = candles[
+        candleIndexAt(timestamps, entry.openedAtMs, TIMEFRAMES[timeframe].resolution * 1000)
+      ];
       if (candle == null) continue;
       placed.push({
         entry,
@@ -387,7 +392,7 @@ export default function BreakevenTaChart({
       });
     }
     return placed;
-  }, [entries, candleData]);
+  }, [entries, candleData, timeframe]);
 
   const activeLevels = useMemo(() => {
     const levels: Array<{ spec: LineSpec; price: number; side: 'lower' | 'upper' | null }> = [];
@@ -673,14 +678,15 @@ export default function BreakevenTaChart({
           data-active={showEntries || undefined}
           data-unavailable={placedEntries.length === 0 || undefined}
           aria-pressed={showEntries}
+          title={t('entriesHint')}
           onClick={toggleEntries}
         >
           <span className={styles.entryDot} />
           <span className={styles.chipLabel}>{t('entries')}</span>
           <span className={styles.chipDetail}>
-            {entries.length === 0
+            {openStructureCount === 0
               ? t('entriesNone')
-              : t('entriesShown', { shown: placedEntries.length, n: entries.length })}
+              : t('entriesShown', { shown: placedEntries.length, n: openStructureCount })}
           </span>
         </button>
       </div>

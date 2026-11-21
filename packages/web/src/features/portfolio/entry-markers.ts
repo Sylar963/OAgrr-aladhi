@@ -23,7 +23,13 @@ export function strategyEntries(
   for (const group of groups) {
     if (group.underlying !== underlying) continue;
     const legs = group.legIds.map((id) => byId.get(id)).filter((l): l is PositionLeg => l != null);
-    if (legs.length === 0) continue;
+    if (legs.length === 0 || legs.length !== group.legIds.length) continue;
+    if (
+      legs.some(
+        (leg) => leg.source !== 'manual' && leg.source !== 'paper' && leg.entryIvSource !== 'fill',
+      )
+    )
+      continue;
     let last = legs[0]!;
     let firstTs = last.entryTs;
     for (const leg of legs) {
@@ -41,8 +47,11 @@ export function strategyEntries(
   return entries.sort((a, b) => a.openedAtMs - b.openedAtMs);
 }
 
-// Index of the candle containing tsMs, or -1 when it predates the loaded range.
-export function candleIndexAt(candleTimestampsMs: readonly number[], tsMs: number): number {
+export function candleIndexAt(
+  candleTimestampsMs: readonly number[],
+  tsMs: number,
+  candleDurationMs: number,
+): number {
   let lo = 0;
   let hi = candleTimestampsMs.length - 1;
   let found = -1;
@@ -55,5 +64,5 @@ export function candleIndexAt(candleTimestampsMs: readonly number[], tsMs: numbe
       hi = mid - 1;
     }
   }
-  return found;
+  return found >= 0 && tsMs < candleTimestampsMs[found]! + candleDurationMs ? found : -1;
 }

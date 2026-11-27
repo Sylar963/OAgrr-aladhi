@@ -57,6 +57,85 @@ function createCoordinator(adapter: MockAdapter): VenueSubscriptionCoordinator {
 }
 
 describe('VenueSubscriptionCoordinator', () => {
+  it('replays transport and scoped exchange health when a listener joins an existing request', async () => {
+    const adapter = new MockAdapter();
+    const coordinator = createCoordinator(adapter);
+    const request = { underlying: 'BTC', expiry: '2026-01-01' };
+    const firstStatus = vi.fn();
+    const first = await coordinator.acquire('deribit', request, { onStatus: firstStatus });
+    const transport: VenueStatus = { venue: 'deribit', state: 'connected', ts: 100 };
+    const health: VenueStatus = {
+      venue: 'deribit',
+      state: 'degraded',
+      ts: 110,
+      message: 'public status locked: sol_eth',
+      health: {
+        code: 'index-lock',
+        scope: 'indices',
+        affectedIndices: ['sol_eth'],
+        exchangeState: 'degraded',
+      },
+    };
+    adapter.handlers[0]?.onStatus(transport);
+    adapter.handlers[0]?.onStatus(health);
+    const onStatus = vi.fn();
+    const second = await coordinator.acquire('deribit', request, { onStatus });
+    expect(onStatus.mock.calls.map(([status]) => status)).toEqual([transport, health]);
+    expect(firstStatus).toHaveBeenCalledTimes(2);
+    expect(adapter.subscribeCalls).toBe(1);
+    await first.release();
+    await second.release();
+  });
+
+  it('replays the latest transport and health independently without retaining a cleared lock', async () => {
+    const adapter = new MockAdapter();
+    const coordinator = createCoordinator(adapter);
+    const request = { underlying: 'BTC', expiry: '2026-01-01' };
+    const first = await coordinator.acquire('deribit', request);
+    const handler = adapter.handlers[0];
+    handler?.onStatus({ venue: 'deribit', state: 'connected', ts: 100 });
+    handler?.onStatus({ venue: 'deribit', state: 'degraded', ts: 110, message: 'index locked' });
+    const transport: VenueStatus = { venue: 'deribit', state: 'down', ts: 120, message: 'closed' };
+    const health: VenueStatus = {
+      venue: 'deribit',
+      state: 'connected',
+      ts: 130,
+      message: 'platform healthy',
+    };
+    handler?.onStatus(transport);
+    handler?.onStatus(health);
+    const onStatus = vi.fn();
+    const second = await coordinator.acquire('deribit', request, { onStatus });
+    expect(onStatus.mock.calls.map(([status]) => status)).toEqual([transport, health]);
+    await first.release();
+    await second.release();
+  });
+
+  it('replays an unsupported-request status only to another listener on that request', async () => {
+    const adapter = new MockAdapter();
+    const coordinator = createCoordinator(adapter);
+    const status: VenueStatus = {
+      venue: 'deribit',
+      state: 'down',
+      ts: 100,
+      message: 'no instruments for request',
+    };
+    adapter.subscribe = vi.fn(async (_request: ChainRequest, handlers: StreamHandlers) => {
+      handlers.onStatus(status);
+      return async () => {};
+    });
+    const first = await coordinator.acquire('deribit', { underlying: 'BTC', expiry: '2026-01-01' });
+    const onStatus = vi.fn();
+    const second = await coordinator.acquire(
+      'deribit',
+      { underlying: 'BTC', expiry: '2026-01-01' },
+      { onStatus },
+    );
+    expect(onStatus).toHaveBeenCalledExactlyOnceWith(status);
+    await first.release();
+    await second.release();
+  });
+
   it('reuses one upstream subscription for duplicate venue interests', async () => {
     const adapter = new MockAdapter();
     const coordinator = createCoordinator(adapter);
@@ -222,9 +301,7 @@ describe('VenueSubscriptionCoordinator', () => {
     const secondStatus = vi.fn<(status: VenueStatus) => void>();
 
     adapter.subscribe = vi
-      .fn<
-        (request: ChainRequest, handlers: StreamHandlers) => Promise<() => Promise<void>>
-      >()
+      .fn<(request: ChainRequest, handlers: StreamHandlers) => Promise<() => Promise<void>>>()
       .mockImplementation(async (request, handlers) => {
         adapter.subscribeCalls += 1;
         adapter.handlers.push(handlers);

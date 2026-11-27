@@ -18,6 +18,7 @@ interface CoordinatedRequestEntry {
   refCount: number;
   listeners: Set<VenueSubscriptionListener>;
   upstreamRelease: () => Promise<void>;
+  statuses: Map<'transport' | 'health' | 'request', VenueStatus>;
 }
 
 interface CoordinatedVenueEntry {
@@ -39,11 +40,19 @@ function isRequestScopedStatus(status: VenueStatus): boolean {
   return status.message === 'no instruments for request';
 }
 
+function statusSource(status: VenueStatus): 'transport' | 'health' {
+  if (status.state === 'down' || status.state === 'reconnecting' || status.state === 'polling')
+    return 'transport';
+  return status.state === 'degraded' || status.message != null ? 'health' : 'transport';
+}
+
 function requestKey(request: ChainRequest): string {
   return `${request.underlying}:${request.expiry}`;
 }
 
-function symbolUnderlying(symbol: string): { underlying: string; base: string; expiry: string } | null {
+function symbolUnderlying(
+  symbol: string,
+): { underlying: string; base: string; expiry: string } | null {
   const parsed = parseOptionSymbol(symbol);
   if (parsed == null) return null;
   return {
@@ -74,7 +83,14 @@ export class VenueSubscriptionCoordinator {
 
       if (requestEntry != null) {
         requestEntry.refCount += 1;
-        if (listener != null) requestEntry.listeners.add(listener);
+        if (listener != null) {
+          requestEntry.listeners.add(listener);
+          for (const status of requestEntry.statuses.values()) {
+            try {
+              listener.onStatus?.(status);
+            } catch {}
+          }
+        }
         return;
       }
 
@@ -83,6 +99,7 @@ export class VenueSubscriptionCoordinator {
         refCount: 1,
         listeners: listener != null ? new Set([listener]) : new Set(),
         upstreamRelease: async () => {},
+        statuses: new Map(),
       };
       entry.requestEntries.set(key, nextRequestEntry);
 
@@ -174,6 +191,7 @@ export class VenueSubscriptionCoordinator {
           }
           const target = entry.subscribingRequest;
           if (target == null) return;
+          target.statuses.set('request', status);
           for (const currentListener of target.listeners) {
             try {
               currentListener.onStatus?.(status);
@@ -228,6 +246,7 @@ export class VenueSubscriptionCoordinator {
           if (currentEntry == null) return;
 
           for (const requestEntry of currentEntry.requestEntries.values()) {
+            requestEntry.statuses.set(statusSource(status), status);
             for (const currentListener of requestEntry.listeners) {
               try {
                 currentListener.onStatus?.(status);

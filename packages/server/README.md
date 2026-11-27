@@ -89,6 +89,9 @@ Apply `pnpm db:migrate` before starting the updated backend to create `vol_heatm
 
 ## External options-news bots
 
+See [TechnicalBot](../../docs/TechnicalBot.md) for the complete external LLM integration guide,
+including ingestion contracts, examples, persistence, recovery and acceptance checks.
+
 The production API origin is **https://api.oggregator.xyz**. The landing and app hosts are
 separate frontends. Public market/news reads require no bearer token; account endpoints retain
 Clerk authentication. Use HTTPS/WSS from external hosts and validate JSON responses before use.
@@ -201,6 +204,9 @@ while BTC can remain connected. SOL remains affected. Full or unknown lock scope
 failed probes, disconnects and stale data remain blocking. A healthy platform push cannot erase
 a retained public-status lock. Initial `/ws/chain` subscription acknowledgements and live status
 frames expose the same details. Quote freshness is still checked per instrument.
+New consumers of an already shared upstream subscription receive the retained transport and
+exchange-health signals immediately. Replay preserves the original timestamps and keeps
+unsupported-request status scoped to its request; consumers do not wait for the next health poll.
 
 `GET /api/bot/depth?venue=okx&underlying=BTC&expiry=YYYY-MM-DD&instrument=NATIVE_SYMBOL`
 provides public depth snapshots across the nine registered venues. Choose `levels=1..20`,

@@ -1,28 +1,9 @@
-import { usePanelDocument } from '@lib/panel-document';
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-
 import { defineMessages, useT } from '@lib/i18n';
+import { usePanelDocument } from '@lib/panel-document';
 import { VENUE_LIST, VENUES } from '@lib/venue-meta';
 import { useAppStore, useMarket } from '@stores/app-store';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './VenuePickerButton.module.css';
-
-// Open state lives outside React render cycle so parent re-renders (from
-// query-key changes when venues toggle) don't reset the popover.
-let _open = false;
-const _listeners = new Set<() => void>();
-function subscribe(cb: () => void) {
-  _listeners.add(cb);
-  return () => _listeners.delete(cb);
-}
-function getSnapshot() {
-  return _open;
-}
-function setOpen(next: boolean | ((prev: boolean) => boolean)) {
-  const value = typeof next === 'function' ? next(_open) : next;
-  if (value === _open) return;
-  _open = value;
-  for (const cb of _listeners) cb();
-}
 
 const messages = defineMessages({ all: 'All' }, { all: 'Todos' });
 
@@ -54,7 +35,7 @@ export default function VenuePickerButton({
   const activeVenues = activeVenueIds ?? storeActiveVenues;
   const toggleVenue = onToggleVenue ?? storeToggleVenue;
   const allActive = activeVenues.length === venues.length;
-  const open = useSyncExternalStore(subscribe, getSnapshot);
+  const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {

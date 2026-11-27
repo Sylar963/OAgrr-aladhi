@@ -3,6 +3,12 @@
 The Bands chart uses spot candles with an ATR channel and the latest modeled
 net-gamma profile. The Gamma history mode is retired as of 2026-11-17.
 
+GEX opens with ALL expiries selected. An individual near-term expiry can have zero
+reported open interest even when other expiries have meaningful exposure, as observed
+for HYPE on 2026-11-27. Individual expiries remain selectable and refresh every 15
+seconds. Bands retains the price chart and displays a status message when the selected
+scope has no nonzero strike GEX.
+
 | Control or visual | Meaning |
 | --- | --- |
 | ATR channel | EMA plus/minus the chosen Wilder ATR multiple; existing lengths and presets remain available. |

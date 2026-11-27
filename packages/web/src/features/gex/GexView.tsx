@@ -8,8 +8,8 @@ import type { GexStrike } from '@shared/enriched';
 import { useMarket } from '@stores/app-store';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import GexBandsChart from './GexBandsChart';
-import { computeGammaWalls, flowAttributedShare, formatGexM, gexAtSpot } from './gex-wall-utils';
 import styles from './GexView.module.css';
+import { computeGammaWalls, flowAttributedShare, formatGexM, gexAtSpot } from './gex-wall-utils';
 
 const messages = defineMessages(
   {
@@ -27,6 +27,7 @@ const messages = defineMessages(
     noDataExpiry: 'No GEX data for this expiry',
     noDataAllDetail: 'Venues report no open interest yet. Try again once the runtimes have warmed.',
     noDataExpiryDetail: 'Try a further-dated expiry with more open interest.',
+    noGammaBands: 'No nonzero GEX for this scope. Select ALL or another expiry to compare.',
     magnet: 'Dampening potential',
     accelerator: 'Amplification risk',
     netAtSpotTip:
@@ -77,6 +78,8 @@ const messages = defineMessages(
     noDataAllDetail:
       'Los exchanges aún no reportan open interest. Inténtalo de nuevo cuando los runtimes estén listos.',
     noDataExpiryDetail: 'Prueba un vencimiento más lejano con más open interest.',
+    noGammaBands:
+      'No hay GEX distinto de cero para esta selección. Selecciona TODOS u otro vencimiento para comparar.',
     magnet: 'Posible amortiguación',
     accelerator: 'Riesgo de amplificación',
     netAtSpotTip:
@@ -130,8 +133,7 @@ export default function GexView() {
   const { data: expiriesData } = useExpiries(underlying);
   const expiries = expiriesData?.expiries ?? [];
 
-  // Default to 2nd expiry (more OI than the nearest 1d) — "all" mode is opt-in.
-  const [mode, setMode] = useState<Mode>('');
+  const [mode, setMode] = useState<Mode>('all');
   useEffect(() => {
     if (mode === 'all') return;
     if (expiries.length > 0 && (!mode || !expiries.includes(mode))) {
@@ -152,7 +154,7 @@ export default function GexView() {
     underlying,
     isAll ? '' : mode,
     activeVenues,
-    { enabled: !isAll },
+    { enabled: !isAll, refetchInterval: 15_000 },
   );
   const { data: allGex, isLoading: allLoading } = useAllExpiriesGex(underlying, activeVenues, {
     enabled: isAll,
@@ -242,11 +244,11 @@ export default function GexView() {
               </button>
             </div>
           </div>
-          <span className={styles.subtitle}>
-            {t('subtitle')}
-          </span>
+          <span className={styles.subtitle}>{t('subtitle')}</span>
         </div>
-        {spotPrice != null && <div className={styles.spotBadge}>{t('spot', { price: fmtUsd(spotPrice) })}</div>}
+        {spotPrice != null && (
+          <div className={styles.spotBadge}>{t('spot', { price: fmtUsd(spotPrice) })}</div>
+        )}
       </div>
 
       <div className={styles.expiryPicker}>
@@ -282,9 +284,7 @@ export default function GexView() {
         <EmptyState
           icon="◈"
           title={isAll ? t('noDataAll') : t('noDataExpiry')}
-          detail={
-            isAll ? t('noDataAllDetail') : t('noDataExpiryDetail')
-          }
+          detail={isAll ? t('noDataAllDetail') : t('noDataExpiryDetail')}
         />
       ) : (
         <>
@@ -300,17 +300,16 @@ export default function GexView() {
             </button>
           ) : null}
           <div className={styles.levels}>
-            <span
-              className={styles.level}
-              title={t('netAtSpotTip')}
-            >
+            <span className={styles.level} title={t('netAtSpotTip')}>
               {t('netAtSpot')}
               <span
                 className={styles.levelValue}
                 data-type={
                   netAtSpot == null || netAtSpot === 0
                     ? undefined
-                    : netAtSpot > 0 ? 'positive' : 'negative'
+                    : netAtSpot > 0
+                      ? 'positive'
+                      : 'negative'
                 }
               >
                 {netAtSpot == null
@@ -318,22 +317,28 @@ export default function GexView() {
                   : `${formatGexM(netAtSpot)} · ${netAtSpot === 0 ? t('netNeutral') : netAtSpot > 0 ? 'long γ' : 'short γ'}`}
               </span>
             </span>
-            <span
-              className={styles.level}
-              title={t('flipTip')}
-            >
+            <span className={styles.level} title={t('flipTip')}>
               {t('flip')}
               <span className={styles.levelValue}>
-                {walls.gammaFlip != null ? Math.round(walls.gammaFlip).toLocaleString('en-US') : '—'}
+                {walls.gammaFlip != null
+                  ? Math.round(walls.gammaFlip).toLocaleString('en-US')
+                  : '—'}
               </span>
             </span>
-            <WallLevel label={t('callWall')} title={t('callWallTip')} strike={walls.callWall} flowShare={flowShareAt(walls.callWall)} />
-            <WallLevel label={t('putWall')} title={t('putWallTip')} strike={walls.putWall} flowShare={flowShareAt(walls.putWall)} />
+            <WallLevel
+              label={t('callWall')}
+              title={t('callWallTip')}
+              strike={walls.callWall}
+              flowShare={flowShareAt(walls.callWall)}
+            />
+            <WallLevel
+              label={t('putWall')}
+              title={t('putWallTip')}
+              strike={walls.putWall}
+              flowShare={flowShareAt(walls.putWall)}
+            />
             {flowShare != null && (
-              <span
-                className={styles.level}
-                title={t('flowShareTip')}
-              >
+              <span className={styles.level} title={t('flowShareTip')}>
                 {t('flowAttributed')}
                 <span className={styles.levelValue} data-low-confidence={flowShare < 0.5}>
                   {Math.round(flowShare * 100)}%
@@ -352,22 +357,25 @@ export default function GexView() {
                 <span className={styles.explainDot} data-type="negative" />
                 {t('negativeExplain')}
               </span>
-              <span className={styles.explainFormula}>
-                {t('formula')}
-              </span>
-              <span className={styles.explainCaveat}>
-                {t('caveat')}
-              </span>
+              <span className={styles.explainFormula}>{t('formula')}</span>
+              <span className={styles.explainCaveat}>{t('caveat')}</span>
             </div>
           )}
 
           {effectiveVersion === 'bands' ? (
-            <GexBandsChart
-              gex={gex}
-              gexProfile={gexProfile}
-              spotPrice={spotPrice}
-              currency={underlying as SpotCandleCurrency}
-            />
+            <>
+              {!isLoading && nonzero.length === 0 && (
+                <div className={styles.subtitle} role="status">
+                  {t('noGammaBands')}
+                </div>
+              )}
+              <GexBandsChart
+                gex={gex}
+                gexProfile={gexProfile}
+                spotPrice={spotPrice}
+                currency={underlying as SpotCandleCurrency}
+              />
+            </>
           ) : (
             <div className={styles.chart}>
               <div className={styles.axis}>
@@ -386,7 +394,9 @@ export default function GexView() {
                   const positive = g.gexUsdMillions >= 0;
                   const isNearSpot = g.strike === spotStrike;
                   const flowPct =
-                    g.flowShare !== undefined ? t('barFlow', { pct: Math.round(g.flowShare * 100) }) : '';
+                    g.flowShare !== undefined
+                      ? t('barFlow', { pct: Math.round(g.flowShare * 100) })
+                      : '';
                   const barOpacity = g.flowShare !== undefined ? 0.35 + 0.65 * g.flowShare : 1;
 
                   return (
@@ -459,7 +469,9 @@ function WallLevel({
   return (
     <span className={styles.level} title={title}>
       {label}
-      <span className={styles.levelValue}>{strike != null ? strike.toLocaleString('en-US') : '—'}</span>
+      <span className={styles.levelValue}>
+        {strike != null ? strike.toLocaleString('en-US') : '—'}
+      </span>
       {strike != null && flowShare !== undefined && (
         <span
           className={styles.levelValue}

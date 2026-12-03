@@ -1,10 +1,20 @@
-import type { PositionLeg, StrategyGroup, StrategyGroupLeg } from '@oggregator/protocol';
+import type { ExchangePortfolioTrade, PositionLeg, StrategyGroup, StrategyGroupLeg } from '@oggregator/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { candleIndexAt, strategyEntries } from './entry-markers';
+import { candleIndexAt, entryConnections, strategyEntries, type PlacedEntry } from './entry-markers';
 import { strategyBias } from './strategy-label';
 
 const T0 = Date.parse('2026-10-20T10:00:00Z');
+
+function trade(overrides: Partial<ExchangePortfolioTrade> = {}): ExchangePortfolioTrade {
+  return {
+    venue: 'thalex', tradeId: 'fill', orderId: null, groupId: null,
+    instrumentName: 'BTC-20261106-80000-C', underlying: 'BTC', expiry: '2026-11-06',
+    strike: 80_000, optionRight: 'call', direction: 'buy', amount: 1, priceUsd: 500,
+    feeUsd: null, realizedPnlUsd: null, liquidityRole: null, timestampMs: T0,
+    underlyingPriceUsd: 80_000, ...overrides,
+  };
+}
 
 function position(overrides: Partial<PositionLeg>): PositionLeg {
   return {
@@ -129,6 +139,57 @@ describe('strategyBias', () => {
 });
 
 describe('strategyEntries', () => {
+  it('expands an averaged venue position into its individual opening fills', () => {
+    const naked = group('naked', [leg('a', 80_000, 'call', 3)]);
+    const entries = strategyEntries([naked], [position({ legId: 'a', size: 3 })], 'BTC', [
+      trade({ tradeId: 'second', amount: 2, priceUsd: 300, timestampMs: T0 + 1_000, underlyingPriceUsd: 79_000 }),
+      trade({ tradeId: 'first' }),
+      trade({ tradeId: 'other-strike', strike: 85_000 }),
+      trade({ tradeId: 'other-expiry', expiry: '2026-12-25' }),
+      trade({ tradeId: 'other-right', optionRight: 'put' }),
+      trade({ tradeId: 'other-venue', venue: 'paradex' }),
+    ]);
+    expect(entries).toHaveLength(2);
+    expect(entries.map((entry) => [entry.openedAtMs, entry.spotUsd, entry.fill])).toEqual([
+      [T0, 80_000, { size: 1, priceUsd: 500 }],
+      [T0 + 1_000, 79_000, { size: 2, priceUsd: 300 }],
+    ]);
+    expect(new Set(entries.map((entry) => entry.id)).size).toBe(2);
+    expect(entries[0]?.connectionKey).toBe(entries[1]?.connectionKey);
+  });
+
+  it('excludes earlier closed cycles and closing fills but keeps additions before a partial close', () => {
+    const naked = group('naked', [leg('a', 80_000, 'call', 2)]);
+    const entries = strategyEntries([naked], [position({ legId: 'a', size: 2 })], 'BTC', [
+      trade({ tradeId: 'old-open', timestampMs: T0 - 2_000 }),
+      trade({ tradeId: 'old-close', direction: 'sell', timestampMs: T0 - 1_000 }),
+      trade({ tradeId: 'open', amount: 2 }),
+      trade({ tradeId: 'partial-close', direction: 'sell', timestampMs: T0 + 1_000 }),
+      trade({ tradeId: 'add', timestampMs: T0 + 2_000 }),
+    ]);
+    expect(entries.map((entry) => entry.id.split(':').at(-1))).toEqual(['open', 'add']);
+  });
+
+  it('clips a reversal to its opening quantity and handles short additions', () => {
+    const naked = group('naked', [leg('a', 80_000, 'call', -2)]);
+    const entries = strategyEntries([naked], [position({ legId: 'a', size: -2 })], 'BTC', [
+      trade({ tradeId: 'old-long', amount: 3, timestampMs: T0 - 1_000 }),
+      trade({ tradeId: 'reverse', direction: 'sell', amount: 4 }),
+      trade({ tradeId: 'add', direction: 'sell', timestampMs: T0 + 1_000 }),
+      trade({ tradeId: 'add', direction: 'sell', timestampMs: T0 + 1_000 }),
+    ]);
+    expect(entries.map((entry) => entry.fill?.size)).toEqual([-1, -1]);
+    expect(entries.map((entry) => entry.bias)).toEqual(['bear', 'bear']);
+  });
+
+  it('uses the candle fallback for verified fills without a spot anchor', () => {
+    const naked = group('naked', [leg('a', 80_000, 'call', 1)]);
+    const entries = strategyEntries([naked], [position({ legId: 'a', entryIvSource: 'first_seen' })], 'BTC', [
+      trade({ underlyingPriceUsd: null }),
+    ]);
+    expect(entries[0]).toMatchObject({ spotUsd: null, openedAtMs: T0 });
+  });
+
   it('emits one entry per structure, anchored at the last leg fill', () => {
     const strangle = group('strangle', [leg('p', 75_000, 'put', -1), leg('c', 85_000, 'call', -1)]);
     const positions = [
@@ -217,6 +278,36 @@ describe('strategyEntries', () => {
         )[0]?.openedAtMs,
       ).toBe(T0);
     }
+  });
+});
+
+describe('entryConnections', () => {
+  it('connects matching manual entries in time order, including entries in the same candle', () => {
+    const positions = [
+      position({ legId: 'later', source: 'manual', entryTs: T0 + 100 }),
+      position({ legId: 'first', source: 'manual' }),
+      position({ legId: 'strike', source: 'manual', strike: 85_000 }),
+      position({ legId: 'expiry', source: 'manual', expiry: '2026-12-25' }),
+      position({ legId: 'put', source: 'manual', optionRight: 'put' }),
+      position({ legId: 'short', source: 'manual', size: -1 }),
+      position({ legId: 'venue', source: 'paradex' }),
+    ];
+    const groups = positions.map((p) => ({
+      ...group('naked', [leg(p.legId, p.strike, p.optionRight, p.size)]), expiry: p.expiry,
+    }));
+    const placed = strategyEntries(groups, positions, 'BTC').reverse().map((entry): PlacedEntry => ({
+      entry, time: T0 / 1000, price: 80_000, approx: false,
+    }));
+    expect(entryConnections(placed).map((sequence) => sequence.map((point) => point.entry.id))).toEqual([
+      ['naked:first', 'naked:later'],
+    ]);
+    expect(entryConnections([])).toEqual([]);
+  });
+
+  it('keeps multi-leg strategy entries out of averaging connections', () => {
+    const spread = group('call_spread', [leg('a', 80_000, 'call', 1), leg('b', 85_000, 'call', -1)]);
+    const entries = strategyEntries([spread], [position({ legId: 'a' }), position({ legId: 'b' })], 'BTC');
+    expect(entries[0]?.connectionKey).toBeNull();
   });
 });
 

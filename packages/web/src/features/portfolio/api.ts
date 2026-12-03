@@ -4,6 +4,7 @@ import {
   ParadexAccountResponseSchema,
   ParadexRfqsResponseSchema,
   ThalexAccountResponseSchema,
+  ExchangeTradesResponseSchema,
 } from '@oggregator/protocol';
 import { getClerkToken } from '@lib/clerk-token';
 import {
@@ -576,54 +577,20 @@ export function fetchPositions(
   return getJson(`/portfolio/positions?${params.toString()}`, PositionsResponseSchema);
 }
 
-const ExchangePortfolioVenueValues = [
-  'derive',
-  'thalex',
-  'paradex',
-] as const satisfies readonly ExchangePortfolioVenue[];
-
-const ExchangeTradesResponseSchema: z.ZodType<ExchangeTradesResponse> = z.object({
-  accountId: z.string(),
-  venue: z.enum(ExchangePortfolioVenueValues),
-  ledgerEnabled: z.boolean(),
-  trades: z.array(
-    z.object({
-      venue: z.enum(ExchangePortfolioVenueValues),
-      tradeId: z.string().min(1),
-      orderId: z.string().nullable(),
-      groupId: z.string().nullable(),
-      instrumentName: z.string().min(1),
-      underlying: z.string().min(1),
-      expiry: z.string(),
-      strike: z.number(),
-      optionRight: z.enum(['call', 'put']),
-      direction: z.enum(['buy', 'sell']),
-      amount: z.number(),
-      priceUsd: z.number(),
-      feeUsd: z.number().nullable(),
-      realizedPnlUsd: z.number().nullable(),
-      liquidityRole: z.enum(['maker', 'taker']).nullable(),
-      timestampMs: z.number(),
-    }),
-  ),
-});
-
 export interface ExchangeTradesQuery {
   venue: ExchangePortfolioVenue;
-  underlying: string;
-  expiry: string;
-  strike: number;
-  right: 'call' | 'put';
+  underlying?: string;
+  expiry?: string;
+  strike?: number;
+  right?: 'call' | 'put';
 }
 
 export function fetchExchangeTrades(query: ExchangeTradesQuery): Promise<ExchangeTradesResponse> {
-  const params = new URLSearchParams({
-    venue: query.venue,
-    underlying: query.underlying,
-    expiry: query.expiry,
-    strike: String(query.strike),
-    right: query.right,
-  });
+  const params = new URLSearchParams({ venue: query.venue });
+  if (query.underlying != null) params.set('underlying', query.underlying);
+  if (query.expiry != null) params.set('expiry', query.expiry);
+  if (query.strike != null) params.set('strike', String(query.strike));
+  if (query.right != null) params.set('right', query.right);
   return getJson(`/portfolio/exchange-trades?${params.toString()}`, ExchangeTradesResponseSchema);
 }
 

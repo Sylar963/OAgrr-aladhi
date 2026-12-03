@@ -574,6 +574,7 @@ export default function PortfolioPnlCurve({
           portfolioBreakEvensUsd={displayCurve.breakEvenPricesUsd}
           strategies={strategies}
           positions={positions}
+          venue={equityVenue}
         />
       </div>
     );

@@ -17,7 +17,7 @@ import {
   type Time,
 } from 'lightweight-charts';
 
-import type { PositionLeg, StrategyGroup } from '@oggregator/protocol';
+import type { ExchangePortfolioVenue, PositionLeg, StrategyGroup } from '@oggregator/protocol';
 
 import { chainKeys } from '@features/chain';
 import { useLiveSpotOverlay } from '@hooks/useLiveSpotOverlay';
@@ -38,7 +38,9 @@ import {
   type StructureBreakevens,
 } from './breakeven-levels';
 import styles from './BreakevenTaChart.module.css';
-import { candleIndexAt, strategyEntries, type StrategyEntry } from './entry-markers';
+import { candleIndexAt, entryConnections, strategyEntries, type PlacedEntry } from './entry-markers';
+import { EntryConnectionsPrimitive } from './entry-connections-primitive';
+import { usePortfolioEntryTrades } from './hooks/queries';
 import { legSummary, strategyLabel, strategyLabelMessages, type StrategyBias } from './strategy-label';
 
 export const TA_UNDERLYINGS = ['BTC', 'ETH'] as const;
@@ -105,9 +107,10 @@ const messages = defineMessages(
     retry: 'Retry',
     expiriesUnavailable: 'Expiries unavailable, so structure break-evens cannot be computed.',
     entries: 'Entries',
-    entriesShown: '{shown} of {n} open structures',
+    entriesShown: '{shown} entries · {n} open structures',
     entriesNone: 'no open structures',
-    entriesHint: 'Entries with verified dates in the loaded candle range. Venue entries require recorded opening fills.',
+    entriesHint: 'Entries with verified dates in the loaded candle range. Dashed lines connect repeated entries in the same option and direction. Venue entries require recorded opening fills.',
+    fill: 'Fill {size} @ {price} per unit',
     opened: 'Opened {v}',
     spotAtEntry: 'Spot at fill {v}',
     spotApprox: 'Spot ≈ {v} (candle close, no fill anchor)',
@@ -141,9 +144,10 @@ const messages = defineMessages(
     expiriesUnavailable:
       'Vencimientos no disponibles, así que no se pueden calcular los breakevens de las estructuras.',
     entries: 'Entradas',
-    entriesShown: '{shown} de {n} estructuras abiertas',
+    entriesShown: '{shown} entradas · {n} estructuras abiertas',
     entriesNone: 'sin estructuras abiertas',
-    entriesHint: 'Entradas con fechas verificadas en el rango de velas cargado. Las entradas de exchanges requieren fills de apertura registrados.',
+    entriesHint: 'Entradas con fechas verificadas en el rango de velas cargado. Las líneas discontinuas conectan entradas de la misma opción y dirección. Las entradas de exchanges requieren fills de apertura registrados.',
+    fill: 'Fill {size} @ {price} por unidad',
     opened: 'Abierta {v}',
     spotAtEntry: 'Spot en el fill {v}',
     spotApprox: 'Spot ≈ {v} (cierre de vela, sin ancla de fill)',
@@ -203,13 +207,6 @@ function loadShowEntries(): boolean {
 function fmtDuration(ms: number): string {
   const hours = ms / 3_600_000;
   return hours >= 48 ? `${Math.round(hours / 24)}d` : `${Math.max(1, Math.round(hours))}h`;
-}
-
-interface PlacedEntry {
-  entry: StrategyEntry;
-  time: number;
-  price: number;
-  approx: boolean;
 }
 
 function fmtLevel(value: number): string {
@@ -308,6 +305,7 @@ interface Props {
   portfolioBreakEvensUsd: number[];
   strategies?: readonly StrategyGroup[];
   positions?: readonly PositionLeg[];
+  venue?: ExchangePortfolioVenue | null;
 }
 
 export default function BreakevenTaChart({
@@ -317,6 +315,7 @@ export default function BreakevenTaChart({
   portfolioBreakEvensUsd,
   strategies = NO_STRATEGIES,
   positions = NO_POSITIONS,
+  venue = null,
 }: Props) {
   const t = useT(messages);
   const tl = useT(strategyLabelMessages);
@@ -330,6 +329,7 @@ export default function BreakevenTaChart({
   const seriesRef = useRef<ISeriesApi<'Candlestick', Time> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const connectionsRef = useRef<EntryConnectionsPrimitive | null>(null);
   const didFitRef = useRef(false);
 
   const snapshot = usePreloadedSnapshot();
@@ -370,9 +370,10 @@ export default function BreakevenTaChart({
   const candlesPlaceholder = candleResult.isPlaceholderData;
   const refetchCandles = candleResult.refetch;
 
+  const entryTrades = usePortfolioEntryTrades(venue, underlying, showEntries);
   const entries = useMemo(
-    () => strategyEntries(strategies, positions, underlying),
-    [strategies, positions, underlying],
+    () => strategyEntries(strategies, positions, underlying, entryTrades.data?.trades),
+    [strategies, positions, underlying, entryTrades.data],
   );
   const openStructureCount = strategies.filter((group) => group.underlying === underlying).length;
   const placedEntries = useMemo(() => {
@@ -434,12 +435,16 @@ export default function BreakevenTaChart({
     }) as ISeriesApi<'Candlestick', Time>;
     chartRef.current = chart;
     seriesRef.current = series;
+    const connections = new EntryConnectionsPrimitive();
+    series.attachPrimitive(connections);
+    connectionsRef.current = connections;
     markersRef.current = createSeriesMarkers(series, []);
     return () => {
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
       markersRef.current = null;
+      connectionsRef.current = null;
       priceLinesRef.current = [];
     };
   }, []);
@@ -456,7 +461,7 @@ export default function BreakevenTaChart({
   useEffect(() => {
     const visible = showEntries ? placedEntries : [];
     const markers: SeriesMarker<Time>[] = visible.map(({ entry, time, price }) => ({
-      id: entry.group.groupId,
+      id: entry.id,
       time: time as Time,
       position: 'atPriceMiddle',
       price,
@@ -466,6 +471,12 @@ export default function BreakevenTaChart({
       text: `${strategyLabel(entry.group, tl)} ${formatExpiry(entry.group.expiry)}`,
     }));
     markersRef.current?.setMarkers(markers);
+    connectionsRef.current?.setConnections(
+      entryConnections(visible).map((sequence) => ({
+        color: BIAS_MARKER[sequence[0]!.entry.bias].color,
+        points: sequence.map(({ time, price }) => ({ time, price })),
+      })),
+    );
 
     const chart = chartRef.current;
     const series = seriesRef.current;
@@ -720,7 +731,7 @@ function EntryTooltip({ placed, x, y, label }: { placed: PlacedEntry; x: number;
   const t = useT(messages);
   const { entry, price, approx } = placed;
   const { group } = entry;
-  const net = group.netEntryPremiumUsd;
+  const net = entry.fill == null ? group.netEntryPremiumUsd : entry.fill.size * entry.fill.priceUsd;
   const opened = new Date(entry.openedAtMs).toLocaleString([], {
     day: '2-digit',
     month: 'short',
@@ -732,7 +743,13 @@ function EntryTooltip({ placed, x, y, label }: { placed: PlacedEntry; x: number;
       <div className={styles.entryTitle} style={{ color: BIAS_MARKER[entry.bias].color }}>
         {label} · {group.underlying} {formatExpiry(group.expiry)}
       </div>
-      <div>{legSummary(group)}</div>
+      <div>{entry.fill == null ? legSummary(group) : `${group.legs[0]!.strike.toLocaleString('en-US')}${group.legs[0]!.optionRight === 'call' ? 'C' : 'P'}`}</div>
+      {entry.fill != null && (
+        <div>{t('fill', {
+          size: entry.fill.size.toLocaleString('en-US', { maximumFractionDigits: 8 }),
+          price: `$${entry.fill.priceUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })}`,
+        })}</div>
+      )}
       <div>{t('opened', { v: opened })}</div>
       <div>{t(approx ? 'spotApprox' : 'spotAtEntry', { v: fmtLevel(price) })}</div>
       {group.debitOrCredit !== 'flat' && (

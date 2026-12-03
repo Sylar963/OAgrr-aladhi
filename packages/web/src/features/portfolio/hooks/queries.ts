@@ -2,6 +2,7 @@ import { useAccountSession } from '@components/auth/AccountSessionProvider';
 import type {
   EquityHistoryRange,
   EquityHistoryVenue,
+  ExchangePortfolioVenue,
   PositionLegInput,
 } from '@oggregator/protocol';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -12,6 +13,7 @@ import {
   fetchThalexAccount,
   fetchParadexRfqs,
   fetchEquityHistory,
+  fetchExchangeTrades,
   fetchLiveTradingAvailability,
   fetchMetrics,
   fetchThalexKeySlots,
@@ -38,11 +40,29 @@ export const PORTFOLIO_QKEY = {
     ] as const,
   equityHistory: (accountId: string, venue: EquityHistoryVenue, range: EquityHistoryRange) =>
     ['account', accountId, 'portfolio', 'equity-history', venue, range] as const,
+  entryTrades: (accountId: string, venue: ExchangePortfolioVenue | null, underlying: string) =>
+    ['account', accountId, 'portfolio', 'entry-trades', venue, underlying] as const,
   venueMargin: (accountId: string, venue: 'thalex' | 'paradex') =>
     ['account', accountId, 'portfolio', 'venue-margin', venue] as const,
   thalexKeys: (accountId: string) => ['account', accountId, 'portfolio', 'thalex-keys'] as const,
   liveTrading: (accountId: string) => ['account', accountId, 'live-trading'] as const,
 };
+
+export function usePortfolioEntryTrades(
+  venue: ExchangePortfolioVenue | null,
+  underlying: string,
+  enabled = true,
+) {
+  const session = useAccountSession();
+  return useQuery({
+    queryKey: PORTFOLIO_QKEY.entryTrades(session.accountId ?? 'unresolved', venue, underlying),
+    queryFn: () => fetchExchangeTrades({ venue: venue!, underlying }),
+    enabled: session.status === 'ready' && venue != null && enabled,
+    staleTime: 10_000,
+    refetchInterval: 15_000,
+    retry: false,
+  });
+}
 
 export function useVenueMargin(venue: 'thalex' | 'paradex' | null) {
   const session = useAccountSession();

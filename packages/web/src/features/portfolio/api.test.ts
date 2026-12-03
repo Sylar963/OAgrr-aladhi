@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { connectVenue, fetchPositions } from './api';
+import { connectVenue, fetchExchangeTrades, fetchPositions } from './api';
 
 describe('portfolio venue connections API', () => {
   afterEach(() => {
@@ -60,5 +60,20 @@ describe('portfolio venue connections API', () => {
       entryUnderlyingUsd: 66_925.5,
       entryTs,
     });
+  });
+
+  it('loads venue entry history without instrument filters and preserves spot at fill', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      accountId: 'alice', venue: 'thalex', ledgerEnabled: true, trades: [{
+        venue: 'thalex', tradeId: 'fill', orderId: null, groupId: null, instrumentName: 'BTC-C',
+        underlying: 'BTC', expiry: '2026-12-25', strike: 70_000, optionRight: 'call',
+        direction: 'buy', amount: 0.1, priceUsd: 500, feeUsd: null, realizedPnlUsd: null,
+        liquidityRole: null, timestampMs: 1_000, underlyingPriceUsd: 66_000,
+      }],
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetch);
+    const response = await fetchExchangeTrades({ venue: 'thalex', underlying: 'BTC' });
+    expect(fetch.mock.calls[0]?.[0]).toBe('/api/portfolio/exchange-trades?venue=thalex&underlying=BTC');
+    expect(response.trades[0]?.underlyingPriceUsd).toBe(66_000);
   });
 });

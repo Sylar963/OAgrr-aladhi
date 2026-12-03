@@ -126,8 +126,8 @@ export function strategyName(legs: PublicPositionDto[], locale: Locale = 'en'): 
     const opposite = Math.sign(a.netQuantity) !== Math.sign(b.netQuantity);
     if (a.optionRight === b.optionRight && opposite) {
       const longLow = a.netQuantity > 0;
-      if (a.optionRight === 'call') return longLow ? 'Bull Call Spread' : 'Bear Call Spread';
-      return longLow ? 'Bull Put Spread' : 'Bear Put Spread';
+      if (a.optionRight === 'call') return longLow ? 'Call Debit Spread' : 'Call Credit Spread';
+      return longLow ? 'Put Credit Spread' : 'Put Debit Spread';
     }
     if (a.optionRight !== b.optionRight && !opposite) {
       const side = a.netQuantity > 0 ? 'Long' : 'Short';

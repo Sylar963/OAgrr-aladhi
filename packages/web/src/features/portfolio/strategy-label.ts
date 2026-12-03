@@ -4,10 +4,10 @@ import { defineMessages, type Translate } from '@lib/i18n';
 
 export const strategyLabelMessages = defineMessages(
   {
-    bullCallSpread: 'Bull call spread',
-    bearCallSpread: 'Bear call spread',
-    bearPutSpread: 'Bear put spread',
-    bullPutSpread: 'Bull put spread',
+    callDebitSpread: 'Call debit spread',
+    callCreditSpread: 'Call credit spread',
+    putDebitSpread: 'Put debit spread',
+    putCreditSpread: 'Put credit spread',
     longStraddle: 'Long straddle',
     shortStraddle: 'Short straddle',
     longStrangle: 'Long strangle',
@@ -21,10 +21,10 @@ export const strategyLabelMessages = defineMessages(
     option: 'option',
   },
   {
-    bullCallSpread: 'Call spread alcista',
-    bearCallSpread: 'Call spread bajista',
-    bearPutSpread: 'Put spread bajista',
-    bullPutSpread: 'Put spread alcista',
+    callDebitSpread: 'Call spread de débito',
+    callCreditSpread: 'Call spread de crédito',
+    putDebitSpread: 'Put spread de débito',
+    putCreditSpread: 'Put spread de crédito',
     longStraddle: 'Long straddle',
     shortStraddle: 'Short straddle',
     longStrangle: 'Long strangle',
@@ -74,9 +74,9 @@ export function strategyLabel(group: StrategyGroup, t: LabelT): string {
   const first = group.legs[0];
   switch (group.kind) {
     case 'call_spread':
-      return bias === 'bull' ? t('bullCallSpread') : t('bearCallSpread');
+      return bias === 'bull' ? t('callDebitSpread') : t('callCreditSpread');
     case 'put_spread':
-      return bias === 'bear' ? t('bearPutSpread') : t('bullPutSpread');
+      return bias === 'bear' ? t('putDebitSpread') : t('putCreditSpread');
     case 'straddle':
       return bias === 'long_vol' ? t('longStraddle') : t('shortStraddle');
     case 'strangle':

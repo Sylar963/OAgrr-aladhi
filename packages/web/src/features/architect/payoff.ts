@@ -408,9 +408,9 @@ export function detectStrategy(legs: Leg[]): string {
       const buyLeg = a.direction === 'buy' ? a : b;
       const sellLeg = a.direction === 'buy' ? b : a;
       if (a.type === 'call') {
-        return buyLeg.strike < sellLeg.strike ? 'Bull Call Spread' : 'Bear Call Spread';
+        return buyLeg.strike < sellLeg.strike ? 'Call Debit Spread' : 'Call Credit Spread';
       }
-      return buyLeg.strike > sellLeg.strike ? 'Bear Put Spread' : 'Bull Put Spread';
+      return buyLeg.strike > sellLeg.strike ? 'Put Debit Spread' : 'Put Credit Spread';
     }
   }
 

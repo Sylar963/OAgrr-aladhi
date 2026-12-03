@@ -32,7 +32,7 @@ describe('position payoff', () => {
     expect(summary.maxLossUsd).toBeCloseTo(-8.45);
     expect(summary.breakevens).toHaveLength(1);
     expect(summary.breakevens[0]).toBeCloseTo(87_845);
-    expect(strategyName(BULL_PUT)).toBe('Bull Put Spread');
+    expect(strategyName(BULL_PUT)).toBe('Put Credit Spread');
   });
 
   it('marks unbounded payoffs as unlimited', () => {

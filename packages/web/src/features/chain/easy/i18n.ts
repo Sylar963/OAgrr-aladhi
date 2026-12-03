@@ -106,13 +106,13 @@ export const easyMessages = defineMessages(
       'You get paid to bet the price will NOT rise much. Losses can be unlimited if it rallies.',
     blurbShortPut:
       'You get paid to bet the price will NOT fall much. A big drop can mean a big loss.',
-    blurbBullCallSpread:
+    blurbCallDebitSpread:
       'A cheaper bet on the price going up. Both your profit and your loss are capped.',
-    blurbBearCallSpread:
+    blurbCallCreditSpread:
       'You get paid upfront if the price stays below a level. Both profit and loss are capped.',
-    blurbBearPutSpread:
+    blurbPutDebitSpread:
       'A cheaper bet on the price going down. Both your profit and your loss are capped.',
-    blurbBullPutSpread:
+    blurbPutCreditSpread:
       'You get paid upfront if the price stays above a level. Both profit and loss are capped.',
     blurbLongStraddle:
       'A bet on a BIG move in either direction. You lose if the price stays still.',
@@ -259,13 +259,13 @@ export const easyMessages = defineMessages(
       'Te pagan por apostar a que el precio NO subirá mucho. Las pérdidas pueden ser ilimitadas si hay un rally.',
     blurbShortPut:
       'Te pagan por apostar a que el precio NO bajará mucho. Una gran caída puede significar una gran pérdida.',
-    blurbBullCallSpread:
+    blurbCallDebitSpread:
       'Una apuesta más barata a que el precio sube. Tanto tu ganancia como tu pérdida están limitadas.',
-    blurbBearCallSpread:
+    blurbCallCreditSpread:
       'Te pagan por adelantado si el precio se mantiene por debajo de un nivel. Ganancia y pérdida están limitadas.',
-    blurbBearPutSpread:
+    blurbPutDebitSpread:
       'Una apuesta más barata a que el precio baja. Tanto tu ganancia como tu pérdida están limitadas.',
-    blurbBullPutSpread:
+    blurbPutCreditSpread:
       'Te pagan por adelantado si el precio se mantiene por encima de un nivel. Ganancia y pérdida están limitadas.',
     blurbLongStraddle:
       'Una apuesta a un movimiento GRANDE en cualquier dirección. Pierdes si el precio no se mueve.',

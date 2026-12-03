@@ -45,7 +45,7 @@ describe('OpenPositions', () => {
     const card = screen.getByRole('article', {
       name: 'BTC 2099-10-30 positions',
     });
-    expect(within(card).getByText('Bull Put Spread')).toBeDefined();
+    expect(within(card).getByText('Put Credit Spread')).toBeDefined();
     expect(within(card).getByRole('img', { name: /Payoff at expiry/ })).toBeDefined();
     expect(within(card).getByText('+$21.55')).toBeDefined();
     expect(within(card).getByText('-$8.45')).toBeDefined();

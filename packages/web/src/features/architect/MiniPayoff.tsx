@@ -113,18 +113,6 @@ export const STRATEGY_SHAPES: Record<string, Array<[number, number]>> = {
     [0.5, 0.2],
     [1, 0.2],
   ],
-  'Bull Call Spread': [
-    [0, -0.35],
-    [0.35, -0.35],
-    [0.65, 0.55],
-    [1, 0.55],
-  ],
-  'Bear Call Spread': [
-    [0, 0.55],
-    [0.35, 0.55],
-    [0.65, -0.35],
-    [1, -0.35],
-  ],
   'Call Debit Spread': [
     [0, -0.35],
     [0.35, -0.35],
@@ -136,18 +124,6 @@ export const STRATEGY_SHAPES: Record<string, Array<[number, number]>> = {
     [0.35, 0.55],
     [0.65, -0.35],
     [1, -0.35],
-  ],
-  'Bear Put Spread': [
-    [0, 0.55],
-    [0.35, 0.55],
-    [0.65, -0.35],
-    [1, -0.35],
-  ],
-  'Bull Put Spread': [
-    [0, -0.35],
-    [0.35, -0.35],
-    [0.65, 0.55],
-    [1, 0.55],
   ],
   'Put Debit Spread': [
     [0, 0.55],

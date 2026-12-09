@@ -7,5 +7,6 @@ export default defineConfig({
     globals: false,
     clearMocks: true,
     include: ['src/**/*.test.ts'],
+    exclude: ['src/**/*.pg.test.ts', 'node_modules/**'],
   },
 });

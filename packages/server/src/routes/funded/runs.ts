@@ -7,6 +7,7 @@ import {
 import { DEFAULT_ACCOUNT_ID } from '@oggregator/trading';
 import type { FastifyInstance } from 'fastify';
 import { fundedEngine, fundedStore } from '../../funded-services.js';
+import { paperWritesAllowed, sendPaperWritesHalted } from '../../paper-write-gate.js';
 
 function toSummary(r: FundedRunRow): FundedRunSummaryDto {
   return {
@@ -28,6 +29,7 @@ function userIdOf(req: { user?: { id: string } }): string {
 
 export async function fundedRunsRoute(app: FastifyInstance): Promise<void> {
   app.post('/funded/runs', async (req, reply) => {
+    if (!paperWritesAllowed()) return sendPaperWritesHalted(reply);
     const parsed = StartFundedRunRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: 'invalid_request', message: parsed.error.message });
@@ -86,6 +88,7 @@ export async function fundedRunsRoute(app: FastifyInstance): Promise<void> {
   });
 
   app.post<{ Params: { id: string } }>('/funded/runs/:id/withdraw', async (req, reply) => {
+    if (!paperWritesAllowed()) return sendPaperWritesHalted(reply);
     try {
       await fundedEngine.withdrawRun(req.params.id, userIdOf(req), new Date());
       const run = await fundedStore.getRun(req.params.id);

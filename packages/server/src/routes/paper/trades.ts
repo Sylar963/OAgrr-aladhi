@@ -5,13 +5,16 @@ import {
 } from '@oggregator/protocol';
 import type { FastifyInstance } from 'fastify';
 import { paperTradingStore } from '../../trading-services.js';
+import { paperWritesAllowed, sendPaperWritesHalted } from '../../paper-write-gate.js';
+import { paperActor, sendPaperCommandError } from './command-errors.js';
 import { paperEvents } from './events.js';
-import { fillToDto, orderToDto } from './mappers.js';
+import { activityToDto, fillToDto, orderToDto } from './mappers.js';
 import { resolveScope } from './scope.js';
 import {
   addTradeNote,
   closeTrade,
   createTrade,
+  type TradeCommandResult,
   getPaperOverview,
   getTradeDetailOrThrow,
   listTradeSummaries,
@@ -76,17 +79,20 @@ export async function paperTradesRoute(app: FastifyInstance) {
     }
     const accountId = await resolveScope(req, reply);
     if (accountId === null) return reply;
-    const result = await createTrade(parsed.data, accountId);
-    paperEvents.emitOrder(orderToDto(result.order), result.fills.map(fillToDto));
-    paperEvents.emitTrade(result.trade);
-    if (result.trade.activity[0]) {
-      paperEvents.emitActivity(accountId, result.trade.activity[0]);
+    if (!paperWritesAllowed(accountId)) return sendPaperWritesHalted(reply);
+    try {
+      const result = await createTrade(parsed.data, accountId, paperActor(req));
+      emitTradeCommand(accountId, result);
+      return {
+        trade: result.trade,
+        order: orderToDto(result.order),
+        fills: result.fills.map(fillToDto),
+      };
+    } catch (err) {
+      const sent = sendPaperCommandError(req, reply, err);
+      if (sent) return sent;
+      throw err;
     }
-    return {
-      trade: result.trade,
-      order: orderToDto(result.order),
-      fills: result.fills.map(fillToDto),
-    };
   });
 
   app.post<{
@@ -101,17 +107,17 @@ export async function paperTradesRoute(app: FastifyInstance) {
     }
     const accountId = await resolveScope(req, reply);
     if (accountId === null) return reply;
+    if (!paperWritesAllowed(accountId)) return sendPaperWritesHalted(reply);
     try {
-      const trade = await addTradeNote(req.params.tradeId, parsed.data, accountId);
-      paperEvents.emitTrade(trade);
-      if (trade.activity[0]) {
-        paperEvents.emitActivity(accountId, trade.activity[0]);
+      const result = await addTradeNote(req.params.tradeId, parsed.data, accountId, paperActor(req));
+      paperEvents.emitTrade(result.trade);
+      for (const activity of result.activities) {
+        paperEvents.emitActivity(accountId, activityToDto(activity));
       }
-      return trade;
+      return result.trade;
     } catch (err) {
-      if (err instanceof Error && err.message === 'Trade not found') {
-        return reply.status(404).send({ error: 'not_found', message: err.message });
-      }
+      const sent = sendPaperCommandError(req, reply, err);
+      if (sent) return sent;
       throw err;
     }
   });
@@ -124,21 +130,14 @@ export async function paperTradesRoute(app: FastifyInstance) {
     }
     const accountId = await resolveScope(req, reply);
     if (accountId === null) return reply;
+    if (!paperWritesAllowed(accountId)) return sendPaperWritesHalted(reply);
     try {
-      const result = await closeTrade(req.params.tradeId, accountId);
-      paperEvents.emitOrder(orderToDto(result.order), result.fills.map(fillToDto));
-      paperEvents.emitTrade(result.trade);
-      if (result.trade.activity[0]) {
-        paperEvents.emitActivity(accountId, result.trade.activity[0]);
-      }
+      const result = await closeTrade(req.params.tradeId, accountId, paperActor(req));
+      emitTradeCommand(accountId, result);
       return result.trade;
     } catch (err) {
-      if (
-        err instanceof Error &&
-        (err.message === 'Trade not found' || err.message === 'Trade is already flat')
-      ) {
-        return reply.status(404).send({ error: 'not_found', message: err.message });
-      }
+      const sent = sendPaperCommandError(req, reply, err);
+      if (sent) return sent;
       throw err;
     }
   });
@@ -155,22 +154,29 @@ export async function paperTradesRoute(app: FastifyInstance) {
     }
     const accountId = await resolveScope(req, reply);
     if (accountId === null) return reply;
+    if (!paperWritesAllowed(accountId)) return sendPaperWritesHalted(reply);
     try {
-      const result = await reduceTrade(req.params.tradeId, parsed.data.fraction, accountId);
-      paperEvents.emitOrder(orderToDto(result.order), result.fills.map(fillToDto));
-      paperEvents.emitTrade(result.trade);
-      if (result.trade.activity[0]) {
-        paperEvents.emitActivity(accountId, result.trade.activity[0]);
-      }
+      const result = await reduceTrade(
+        req.params.tradeId,
+        parsed.data.fraction,
+        accountId,
+        paperActor(req),
+      );
+      emitTradeCommand(accountId, result);
       return result.trade;
     } catch (err) {
-      if (
-        err instanceof Error &&
-        (err.message === 'Trade not found' || err.message === 'Trade is already flat')
-      ) {
-        return reply.status(404).send({ error: 'not_found', message: err.message });
-      }
+      const sent = sendPaperCommandError(req, reply, err);
+      if (sent) return sent;
       throw err;
     }
   });
+}
+
+// Emits only what the committed transition returned, never a re-read guess.
+function emitTradeCommand(accountId: string, result: TradeCommandResult): void {
+  paperEvents.emitOrder(orderToDto(result.order), result.fills.map(fillToDto));
+  paperEvents.emitTrade(result.trade);
+  for (const activity of result.activities) {
+    paperEvents.emitActivity(accountId, activityToDto(activity));
+  }
 }

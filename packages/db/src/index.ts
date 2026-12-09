@@ -61,6 +61,30 @@ export type {
   PaperUserRow,
 } from './paper-trading-store.js';
 export { NoopPaperTradingStore, PostgresPaperTradingStore } from './paper-trading-store.js';
+export type {
+  InitializePaperAccountInput,
+  InitializePaperAccountResult,
+  PaperAccountTransaction,
+  PaperAccountTransactionOptions,
+  PaperAccountTransactionResult,
+  PaperAccountTransactionTimeouts,
+  PaperActivityInput,
+  PaperActor,
+  PaperActorKind,
+  PaperFillCashInput,
+  PaperTransactionConflictReason,
+} from './paper-account-transaction.js';
+export {
+  DEFAULT_PAPER_TRANSACTION_TIMEOUTS,
+  PaperAccountOwnershipError,
+  PaperAccountStateInvalidError,
+  PaperCommitIndeterminateError,
+  PaperPersistenceError,
+  PaperTransactionInvalidatedError,
+  PostgresPaperAccountTransactions,
+} from './paper-account-transaction.js';
+export type { PaperAtomicPreflightReport } from './paper-atomic-preflight.js';
+export { runPaperAtomicPreflight } from './paper-atomic-preflight.js';
 export { PostgresTradeStore } from './postgres-trade-store.js';
 export type {
   PersistedRegimeModel,

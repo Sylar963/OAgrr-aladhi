@@ -1,251 +1,166 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Fill } from '@oggregator/trading';
-import type {
-  PaperPositionRow,
-  PaperTradePositionRow,
-  PaperTradeRow,
-} from '@oggregator/db';
+import type { PaperTradeActivityRow } from '@oggregator/db';
+import type { AtomicSettlementResult, Fill, Order } from '@oggregator/trading';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Stand-ins for the singletons in trading-services.ts. Replacing the modules
-// keeps these tests hermetic — no DATABASE_URL, no chain runtime, no fastify
-// boot.
-const orderRepository = {
-  saveOrder: vi.fn(async () => {}),
-  saveFills: vi.fn(async () => {}),
-  updateOrderStatus: vi.fn(async () => {}),
-  listFills: vi.fn(async () => [] as Fill[]),
-  getOrder: vi.fn(async () => null),
-  listOrders: vi.fn(async () => []),
-};
-
-const positionRepository = {
-  listPositions: vi.fn(async () => []),
-  upsertPosition: vi.fn(async () => {}),
-  appendCashLedger: vi.fn(async () => {}),
-  getCashBalance: vi.fn(async () => 0),
-};
-
-const paperTradingStore = {
-  enabled: true,
-  listExpiredOpenPositions: vi.fn(async () => [] as PaperPositionRow[]),
-  listAllAccountIdsWithOpenPositions: vi.fn(async () => [] as string[]),
-  listTrades: vi.fn(async () => [] as PaperTradeRow[]),
-  listTradePositions: vi.fn(async () => [] as PaperTradePositionRow[]),
-  insertTradeOrder: vi.fn(async () => {}),
-  upsertTradePosition: vi.fn(async () => {}),
-  getTrade: vi.fn(async () => null as PaperTradeRow | null),
-  updateTrade: vi.fn(async () => {}),
-  insertTradeActivity: vi.fn(async (row: object) => ({ ...row, id: 'act_1' })),
-  listTradeOrders: vi.fn(async () => []),
-  listTradeNotes: vi.fn(async () => []),
-  listTradeActivities: vi.fn(async () => []),
-  getSettlementPrice: vi.fn(async () => null),
-  upsertSettlementPrice: vi.fn(async () => {}),
-};
+const mocks = vi.hoisted(() => ({
+  settleAccount: vi.fn(),
+  listFills: vi.fn(async (): Promise<Array<Partial<Fill>>> => []),
+  getTrade: vi.fn(async () => null),
+}));
 
 vi.mock('../../trading-services.js', () => ({
-  orderRepository,
-  positionRepository,
-  paperTradingStore,
-  ensureDefaultAccount: vi.fn(async () => {}),
-  orderPlacementService: { place: vi.fn() },
+  orderRepository: { listFills: mocks.listFills, getOrder: vi.fn(async () => null) },
+  paperTradingStore: {
+    enabled: true,
+    getTrade: mocks.getTrade,
+    listTradePositions: vi.fn(async () => []),
+    listTradeOrders: vi.fn(async () => []),
+    listTradeNotes: vi.fn(async () => []),
+    listTradeActivities: vi.fn(async () => []),
+    listTradeFills: vi.fn(async () => []),
+  },
   pnlService: { snapshot: vi.fn() },
+  requireAtomicPaperExecutor: () => ({ settleAccount: mocks.settleAccount }),
 }));
 
 vi.mock('../../chain-engines.js', () => ({ chainEngines: {} }));
 
 vi.mock('./events.js', () => ({
-  paperEvents: {
-    emitOrder: vi.fn(),
-    emitTrade: vi.fn(),
-    emitActivity: vi.fn(),
-  },
+  paperEvents: { emitOrder: vi.fn(), emitTrade: vi.fn(), emitActivity: vi.fn() },
 }));
+
+vi.mock('../../paper-write-gate.js', () => ({ assertPaperWritesAllowed: vi.fn() }));
 
 const { settleExpiredPositionsForAccount } = await import('./workspace.js');
 const { paperEvents } = await import('./events.js');
 
 const ASOF = new Date('2026-04-26T08:05:00Z');
 const ACCT = 'acct_test';
-
+const ACTOR = { kind: 'settlement', id: 'settlement-cron' } as const;
 const log = { warn: vi.fn(), info: vi.fn() };
 
-function makeRow(overrides: Partial<PaperPositionRow> = {}): PaperPositionRow {
-  return {
-    accountId: ACCT,
+function event(id: string, tradeId: string | null): AtomicSettlementResult['events'][number] {
+  const fill: Fill = {
+    id: `fil_${id}`,
+    orderId: `ord_${id}`,
+    legIndex: 0,
+    venue: 'deribit',
+    side: 'sell',
+    optionRight: 'call',
     underlying: 'BTC',
     expiry: '2026-04-25',
     strike: 30_000,
-    optionRight: 'call',
-    netQuantity: 5,
-    avgEntryPriceUsd: 1_200,
-    realizedPnlUsd: 0,
-    openedAt: new Date('2026-04-01T00:00:00Z'),
-    lastFillAt: new Date('2026-04-01T00:00:00Z'),
-    ...overrides,
+    quantity: 1,
+    requestedQuantity: 1,
+    quantityUnit: 'base',
+    contractMultiplierBase: null,
+    nativeQuantity: null,
+    requestedNativeQuantity: null,
+    nativeMinQuantity: null,
+    nativeQuantityStep: null,
+    nativePriceTick: null,
+    priceUsd: 5_000,
+    iv: null,
+    feesUsd: 1,
+    slippageUsd: 0,
+    partialFill: false,
+    benchmarkBidUsd: null,
+    benchmarkAskUsd: null,
+    benchmarkMidUsd: 5_000,
+    underlyingSpotUsd: 35_000,
+    source: 'settlement',
+    filledAt: ASOF,
   };
+  const order: Order = {
+    id: fill.orderId,
+    clientOrderId: `c_${id}`,
+    accountId: ACCT,
+    mode: 'paper',
+    kind: 'market',
+    status: 'filled',
+    legs: [],
+    submittedAt: ASOF,
+    filledAt: ASOF,
+    rejectionReason: null,
+    totalDebitUsd: -4_999,
+  };
+  const activity: PaperTradeActivityRow = {
+    id: `act_${id}`,
+    accountId: ACCT,
+    tradeId,
+    kind: 'trade_settled',
+    summary: 's',
+    payload: {},
+    ts: ASOF,
+  };
+  return { order, fill, tradeId, activity, stateVersion: '1' };
 }
 
 beforeEach(() => {
-  for (const fn of [
-    ...Object.values(orderRepository),
-    ...Object.values(positionRepository),
-    ...Object.values(paperTradingStore),
-  ]) {
-    if (typeof fn === 'function' && 'mockReset' in fn) {
-      (fn as ReturnType<typeof vi.fn>).mockReset();
-    }
-  }
-  for (const fn of Object.values(paperEvents) as Array<ReturnType<typeof vi.fn>>) {
-    fn.mockReset?.();
-  }
-  log.warn.mockReset();
-  log.info.mockReset();
-
-  // restore default async return values
-  paperTradingStore.listExpiredOpenPositions.mockResolvedValue([]);
-  paperTradingStore.listAllAccountIdsWithOpenPositions.mockResolvedValue([]);
-  paperTradingStore.listTrades.mockResolvedValue([]);
-  paperTradingStore.listTradePositions.mockResolvedValue([]);
-  paperTradingStore.getTrade.mockResolvedValue(null);
-  paperTradingStore.insertTradeActivity.mockImplementation(async (row: object) => ({
-    ...row,
-    id: 'act_1',
-  } as never));
-  orderRepository.listFills.mockResolvedValue([]);
-});
-
-afterEach(() => {
   vi.clearAllMocks();
+  mocks.listFills.mockResolvedValue([]);
 });
 
-describe('settleExpiredPositionsForAccount', () => {
-  it('returns empty when no positions are expired', async () => {
-    paperTradingStore.listExpiredOpenPositions.mockResolvedValue([]);
+describe('settleExpiredPositionsForAccount (server orchestration)', () => {
+  it('passes the actor, spot resolver, and as-of time to the atomic executor', async () => {
+    mocks.settleAccount.mockResolvedValue({ events: [], skipped: [] });
+    const resolveSpot = vi.fn(async () => 35_000);
+    await settleExpiredPositionsForAccount(ACCT, ASOF, { actor: ACTOR, resolveSpot, log });
+    const input = mocks.settleAccount.mock.calls[0]![0];
+    expect(input).toMatchObject({ accountId: ACCT, actor: ACTOR, asOf: ASOF });
+    await input.resolveSpot('BTC', '2026-04-25');
+    expect(resolveSpot).toHaveBeenCalledWith('BTC', '2026-04-25', ASOF);
+  });
+
+  it('emits each committed settlement after the executor returns and reports counts', async () => {
+    mocks.settleAccount.mockResolvedValue({
+      events: [event('a', 'trd_1'), event('b', null)],
+      skipped: [{ underlying: 'ETH', expiry: '2026-04-25', reason: 'no_spot' }],
+    });
     const result = await settleExpiredPositionsForAccount(ACCT, ASOF, {
+      actor: ACTOR,
       resolveSpot: async () => 35_000,
       log,
     });
-    expect(result).toEqual({ fillsCount: 0, settledTradeIds: [], skipped: [] });
+    expect(result).toEqual({
+      fillsCount: 2,
+      settledTradeIds: ['trd_1'],
+      skipped: [{ underlying: 'ETH', expiry: '2026-04-25', reason: 'no_spot' }],
+    });
+    expect(paperEvents.emitOrder).toHaveBeenCalledTimes(2);
+    expect(paperEvents.emitActivity).toHaveBeenCalledTimes(2);
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ tradeId: 'trd_1' }),
+      'failed to emit settled trade detail',
+    );
   });
 
-  it('skips with no_spot reason when resolveSpot returns null', async () => {
-    paperTradingStore.listExpiredOpenPositions.mockResolvedValue([makeRow()]);
-    const result = await settleExpiredPositionsForAccount(ACCT, ASOF, {
-      resolveSpot: async () => null,
-      log,
-    });
-    expect(result.fillsCount).toBe(0);
-    expect(result.skipped).toEqual([
-      { underlying: 'BTC', expiry: '2026-04-25', reason: 'no_spot' },
+  it('attributes the settlement venue from the most recent fill on the leg', async () => {
+    mocks.settleAccount.mockResolvedValue({ events: [], skipped: [] });
+    mocks.listFills.mockResolvedValue([
+      { underlying: 'BTC', expiry: '2026-04-25', strike: 30_000, optionRight: 'call', venue: 'okx' },
+      { underlying: 'BTC', expiry: '2026-04-25', strike: 30_000, optionRight: 'call', venue: 'deribit' },
     ]);
-    expect(orderRepository.saveOrder).not.toHaveBeenCalled();
-  });
-
-  it('settles a leg not held by any trade at account level only', async () => {
-    paperTradingStore.listExpiredOpenPositions.mockResolvedValue([makeRow({ netQuantity: 5 })]);
-    paperTradingStore.listTrades.mockResolvedValue([]);
-
-    const result = await settleExpiredPositionsForAccount(ACCT, ASOF, {
-      resolveSpot: async () => 35_000,
-      log,
-    });
-
-    expect(result.fillsCount).toBe(1);
-    expect(result.settledTradeIds).toEqual([]);
-    expect(orderRepository.saveOrder).toHaveBeenCalledTimes(1);
-    expect(orderRepository.saveFills).toHaveBeenCalledTimes(1);
-    expect(positionRepository.upsertPosition).toHaveBeenCalled();
-    expect(paperTradingStore.insertTradeOrder).not.toHaveBeenCalled();
-
-    const [[savedFill]] = orderRepository.saveFills.mock.calls as [[Fill[]]];
-    expect(savedFill[0]?.priceUsd).toBe(5_000);
-    expect(savedFill[0]?.side).toBe('sell');
-    expect(savedFill[0]?.source).toBe('settlement');
-  });
-
-  it('settles per-trade when the leg is held by an open trade', async () => {
-    const tradeRow: PaperTradeRow = {
-      id: 'trd_1',
-      accountId: ACCT,
-      underlying: 'BTC',
-      label: 'Long Call',
-      strategyName: 'long_call',
-      status: 'open',
-      entrySpotUsd: 28_000,
-      openedAt: new Date('2026-04-01T00:00:00Z'),
-      closedAt: null,
-      createdAt: new Date('2026-04-01T00:00:00Z'),
-    };
-    const tradePos: PaperTradePositionRow = {
-      tradeId: 'trd_1',
-      underlying: 'BTC',
-      expiry: '2026-04-25',
-      strike: 30_000,
-      optionRight: 'call',
-      netQuantity: 5,
-      avgEntryPriceUsd: 1_200,
-      realizedPnlUsd: 0,
-      openedAt: new Date('2026-04-01T00:00:00Z'),
-      lastFillAt: new Date('2026-04-01T00:00:00Z'),
-    };
-
-    paperTradingStore.listExpiredOpenPositions.mockResolvedValue([makeRow({ netQuantity: 5 })]);
-    paperTradingStore.listTrades.mockResolvedValue([tradeRow]);
-    paperTradingStore.listTradePositions.mockResolvedValue([tradePos]);
-    paperTradingStore.getTrade.mockResolvedValue({ ...tradeRow, status: 'closed', closedAt: ASOF });
-
-    const result = await settleExpiredPositionsForAccount(ACCT, ASOF, {
-      resolveSpot: async () => 35_000,
-      log,
-    });
-
-    expect(result.fillsCount).toBe(1);
-    expect(result.settledTradeIds).toEqual(['trd_1']);
-    expect(paperTradingStore.insertTradeOrder).toHaveBeenCalledWith(
-      expect.objectContaining({ tradeId: 'trd_1', intent: 'settlement' }),
-    );
-    expect(paperTradingStore.upsertTradePosition).toHaveBeenCalled();
-    expect(paperTradingStore.insertTradeActivity).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'trade_settled', tradeId: 'trd_1' }),
-    );
-    expect(paperEvents.emitOrder).toHaveBeenCalled();
-    expect(paperEvents.emitActivity).toHaveBeenCalled();
-  });
-
-  it('uses the venue from the most recent fill on this leg', async () => {
-    const fill: Fill = {
-      id: 'fil_x',
-      orderId: 'ord_x',
-      legIndex: 0,
-      venue: 'okx',
-      side: 'buy',
-      optionRight: 'call',
-      underlying: 'BTC',
-      expiry: '2026-04-25',
-      strike: 30_000,
-      quantity: 5,
-      requestedQuantity: 5,
-      priceUsd: 1_200,
-      feesUsd: 1,
-      slippageUsd: 0,
-      partialFill: false,
-      benchmarkBidUsd: null,
-      benchmarkAskUsd: null,
-      benchmarkMidUsd: null,
-      underlyingSpotUsd: 28_000,
-      source: 'paper',
-      filledAt: new Date('2026-04-01T00:00:00Z'),
-    };
-    orderRepository.listFills.mockResolvedValue([fill]);
-    paperTradingStore.listExpiredOpenPositions.mockResolvedValue([makeRow({ netQuantity: 5 })]);
-
     await settleExpiredPositionsForAccount(ACCT, ASOF, {
+      actor: ACTOR,
       resolveSpot: async () => 35_000,
       log,
     });
+    const { attributionVenue } = mocks.settleAccount.mock.calls[0]![0];
+    expect(
+      await attributionVenue({ underlying: 'BTC', expiry: '2026-04-25', strike: 30_000, optionRight: 'call' }),
+    ).toBe('okx');
+    expect(
+      await attributionVenue({ underlying: 'BTC', expiry: '2026-04-25', strike: 1, optionRight: 'put' }),
+    ).toBe('deribit');
+  });
 
-    const [[savedFills]] = orderRepository.saveFills.mock.calls as [[Fill[]]];
-    expect(savedFills[0]?.venue).toBe('okx');
+  it('emits nothing when the executor fails', async () => {
+    mocks.settleAccount.mockRejectedValue(new Error('conflict'));
+    await expect(
+      settleExpiredPositionsForAccount(ACCT, ASOF, { actor: ACTOR, resolveSpot: async () => 1, log }),
+    ).rejects.toThrow('conflict');
+    expect(paperEvents.emitOrder).not.toHaveBeenCalled();
+    expect(paperEvents.emitActivity).not.toHaveBeenCalled();
   });
 });

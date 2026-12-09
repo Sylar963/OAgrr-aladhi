@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { fundedEngine, isFundedEnabled } from './funded-services.js';
+import { paperWritesAllowed } from './paper-write-gate.js';
 
 const SETTLEMENT_HOUR_UTC = 8;
 
@@ -23,7 +24,11 @@ export function computeNextSettlementBoundary(now: Date): Date {
   return next;
 }
 
-async function runSafely(log: FastifyBaseLogger, boundary: Date): Promise<void> {
+export async function runFundedSettlement(log: FastifyBaseLogger, boundary: Date): Promise<void> {
+  if (!paperWritesAllowed()) {
+    log.warn({ boundary: boundary.toISOString() }, 'funded settlement skipped: paper writes halted');
+    return;
+  }
   try {
     const count = await fundedEngine.settleAllActive(boundary);
     log.info({ boundary: boundary.toISOString(), runs: count }, 'funded settlement run complete');
@@ -37,7 +42,7 @@ function scheduleNext(log: FastifyBaseLogger): void {
   const boundary = computeNextSettlementBoundary(now);
   const delay = Math.max(0, boundary.getTime() - now.getTime());
   timer = setTimeout(() => {
-    void runSafely(log, boundary).finally(() => scheduleNext(log));
+    void runFundedSettlement(log, boundary).finally(() => scheduleNext(log));
   }, delay);
   timer.unref?.();
 }

@@ -178,6 +178,11 @@ export default function TradingView() {
           >
             {isConfigured ? t('reset') : t('initialize')}
           </button>
+          {initPaperAccount.error && (
+            <span className={styles.accountFooterError} role="alert">
+              {initPaperAccount.error.message}
+            </span>
+          )}
         </footer>
       )}
     </div>

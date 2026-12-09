@@ -12,36 +12,38 @@ import type {
 } from '@oggregator/protocol';
 import { VENUE_IDS, type VenueId } from '@oggregator/core';
 import type {
+  PaperActor,
   PaperFillRow,
+  PaperTradeActivityRow,
   PaperTradePositionRow,
   PaperTradeRow,
 } from '@oggregator/db';
 import type { EnrichedChainResponse, VenueQuote } from '@oggregator/protocol';
-import type { Fill, FillEconomics, Order, Position } from '@oggregator/trading';
+import type {
+  CommittedTradeTransition,
+  Fill,
+  FillEconomics,
+  Order,
+  OrderLegInput,
+  Position,
+  TradeOpenInput,
+} from '@oggregator/trading';
 import {
   DEFAULT_ACCOUNT_ID,
   aggregateFillEconomics,
-  applyFill,
-  applyFillToPosition,
-  buildSettlementFill,
   computePositionPnl,
   fillCashDelta,
-  newClientOrderId,
-  type OrderLeg,
-  type OrderSide,
 } from '@oggregator/trading';
-import type { PaperPositionRow } from '@oggregator/db';
 import { chainEngines } from '../../chain-engines.js';
 import {
-  ensureDefaultAccount,
-  orderPlacementService,
   orderRepository,
   paperTradingStore,
   pnlService,
-  positionRepository,
+  requireAtomicPaperExecutor,
 } from '../../trading-services.js';
 import { activityToDto, fillToDto, orderToDto, tradeNoteToDto } from './mappers.js';
 import { paperEvents } from './events.js';
+import { assertPaperWritesAllowed } from '../../paper-write-gate.js';
 import type { AuthenticatedUser } from '../../user-service.js';
 
 type TradeIntent = 'open' | 'add' | 'reduce' | 'close' | 'roll';
@@ -52,16 +54,11 @@ function getAccountId(user?: AuthenticatedUser): string {
   return user?.accountId ?? DEFAULT_ACCOUNT_ID;
 }
 
-interface CreateTradeResult {
+export interface TradeCommandResult {
   trade: PaperTradeDetailDto;
   order: Order;
   fills: Fill[];
-}
-
-interface ExecuteTradeActionResult {
-  trade: PaperTradeDetailDto;
-  order: Order;
-  fills: Fill[];
+  activities: PaperTradeActivityRow[];
 }
 
 interface LegMarketData {
@@ -76,74 +73,35 @@ interface LegMarketData {
   marketSourceLabel: string;
 }
 
-export async function createTrade(input: CreatePaperTradeRequest, accountId?: string): Promise<CreateTradeResult> {
-  const account = accountId ?? DEFAULT_ACCOUNT_ID;
-  await ensureDefaultAccount();
-  const result = await placePaperOrder(input.order, account);
-  const now = result.order.filledAt ?? result.order.submittedAt;
-  const underlying = input.order.legs[0]?.underlying ?? 'UNKNOWN';
+export async function createTrade(
+  input: CreatePaperTradeRequest,
+  accountId: string,
+  actor: PaperActor,
+): Promise<TradeCommandResult> {
+  assertPaperWritesAllowed(accountId);
   const strategyName = input.strategyName?.trim() || `Custom (${input.order.legs.length} legs)`;
   const label = input.label?.trim() || strategyName;
-  const tradeId = newEntityId('trd');
-  const tradeRow: PaperTradeRow = {
-    id: tradeId,
-    accountId: account,
-    underlying,
-    label,
-    strategyName,
-    status: 'open',
-    entrySpotUsd: avg(result.fills.map((fill) => fill.underlyingSpotUsd)),
-    openedAt: now,
-    closedAt: null,
-    createdAt: now,
-  };
-
-  await paperTradingStore.insertTrade(tradeRow);
-  await paperTradingStore.insertTradeOrder({
-    tradeId,
-    orderId: result.order.id,
-    intent: 'open',
-    createdAt: now,
-  });
-  await applyFillsToTrade(tradeId, result.fills);
-
-  await recordActivity({
-    accountId: account,
-    tradeId,
-    kind: 'trade_opened',
-    summary: `Opened ${label}`,
-    payload: { strategyName, orderId: result.order.id },
-    ts: now,
-  });
-  await recordActivity({
-    accountId: account,
-    tradeId,
-    kind: 'order_filled',
-    summary: formatOrderSummary(result.order.legs),
-    payload: { orderId: result.order.id, intent: 'open' },
-    ts: now,
-  });
-
-  if (input.thesis?.trim()) {
-    await appendTradeNote(account, tradeId, {
-      kind: 'thesis',
-      content: input.thesis.trim(),
-      tags: [],
-    }, now);
-  }
+  const notes: TradeOpenInput['notes'] = [];
+  if (input.thesis?.trim()) notes.push({ kind: 'thesis', content: input.thesis, tags: [] });
   if (input.invalidation?.trim()) {
-    await appendTradeNote(account, tradeId, {
-      kind: 'invalidation',
-      content: input.invalidation.trim(),
-      tags: [],
-    }, now);
+    notes.push({ kind: 'invalidation', content: input.invalidation, tags: [] });
   }
-
-  return {
-    trade: await getTradeDetailOrThrow(tradeId, account),
-    order: result.order,
-    fills: result.fills,
-  };
+  const committed = await requireAtomicPaperExecutor().openTrade({
+    accountId,
+    actor,
+    legs: toLegInputs(input.order),
+    venueFilter: input.order.venueFilter,
+    ...(input.order.clientOrderId ? { clientOrderId: input.order.clientOrderId } : {}),
+    trade: {
+      label,
+      strategyName,
+      underlying: input.order.legs[0]?.underlying ?? 'UNKNOWN',
+      notes,
+    },
+    newTradeId: () => newEntityId('trd'),
+    newNoteId: () => newEntityId('ptn'),
+  });
+  return committedTradeResult(committed, accountId);
 }
 
 export async function listTradeSummaries(
@@ -192,29 +150,38 @@ export async function listTradeFills(limit = DEFAULT_LIMIT, tradeId?: string, ac
 export async function addTradeNote(
   tradeId: string,
   request: CreatePaperTradeNoteRequest,
-  accountId?: string,
-): Promise<PaperTradeDetailDto> {
-  const trade = await paperTradingStore.getTrade(tradeId);
-  if (!trade) {
-    throw new Error('Trade not found');
-  }
-  if (accountId && trade.accountId !== accountId) {
-    throw new Error('Trade not found');
-  }
-  await appendTradeNote(trade.accountId, tradeId, request, new Date());
-  return getTradeDetailOrThrow(tradeId, accountId);
+  accountId: string,
+  actor: PaperActor,
+): Promise<{ trade: PaperTradeDetailDto; activities: PaperTradeActivityRow[] }> {
+  assertPaperWritesAllowed(accountId);
+  const committed = await requireAtomicPaperExecutor().addNote({
+    accountId,
+    actor,
+    tradeId,
+    noteId: newEntityId('ptn'),
+    note: { kind: request.kind, content: request.content, tags: request.tags },
+  });
+  return {
+    trade: await committedTradeDetail(committed.trade.id, accountId),
+    activities: [committed.activity],
+  };
 }
 
-export async function closeTrade(tradeId: string, accountId?: string): Promise<ExecuteTradeActionResult> {
-  return executeTradeAction(tradeId, 'close', 1, accountId ?? DEFAULT_ACCOUNT_ID);
+export async function closeTrade(
+  tradeId: string,
+  accountId: string,
+  actor: PaperActor,
+): Promise<TradeCommandResult> {
+  return executeTradeAction(tradeId, 'close', 1, accountId, actor);
 }
 
 export async function reduceTrade(
   tradeId: string,
   fraction: number,
-  accountId?: string,
-): Promise<ExecuteTradeActionResult> {
-  return executeTradeAction(tradeId, 'reduce', fraction, accountId ?? DEFAULT_ACCOUNT_ID);
+  accountId: string,
+  actor: PaperActor,
+): Promise<TradeCommandResult> {
+  return executeTradeAction(tradeId, 'reduce', fraction, accountId, actor);
 }
 
 export async function getPaperOverview(accountId?: string): Promise<PaperOverviewDto> {
@@ -247,74 +214,59 @@ async function executeTradeAction(
   intent: 'close' | 'reduce',
   fraction: number,
   accountId: string,
-): Promise<ExecuteTradeActionResult> {
-  await ensureDefaultAccount();
-  const trade = await paperTradingStore.getTrade(tradeId);
-  if (!trade) {
-    throw new Error('Trade not found');
-  }
-  if (trade.accountId !== accountId) {
-    throw new Error('Trade not found');
-  }
-  const tradePositions = await paperTradingStore.listTradePositions(tradeId);
-  const openPositions = tradePositions.filter((pos) => pos.netQuantity !== 0);
-  if (openPositions.length === 0) {
-    throw new Error('Trade is already flat');
-  }
-
-  const legs = openPositions.map((pos) => ({
-    side: oppositeSide(pos.netQuantity),
-    optionRight: pos.optionRight,
-    underlying: pos.underlying,
-    expiry: pos.expiry,
-    strike: pos.strike,
-    quantity: Math.abs(pos.netQuantity) * fraction,
-    quantityUnit: 'base' as const,
-    preferredVenues: null,
-  }));
-
-  const nonZeroLegs = legs.filter((leg) => leg.quantity > 0);
-  if (nonZeroLegs.length === 0) {
-    throw new Error('Nothing to trade');
-  }
-
-  const result = await placePaperOrder({ legs: nonZeroLegs, venueFilter: [] }, accountId);
-  const now = result.order.filledAt ?? result.order.submittedAt;
-  await paperTradingStore.insertTradeOrder({
-    tradeId,
-    orderId: result.order.id,
-    intent,
-    createdAt: now,
-  });
-  await applyFillsToTrade(tradeId, result.fills);
-  const closed = await syncTradeLifecycle(tradeId);
-  await recordActivity({
+  actor: PaperActor,
+): Promise<TradeCommandResult> {
+  assertPaperWritesAllowed(accountId);
+  const committed = await requireAtomicPaperExecutor().adjustTrade({
     accountId,
+    actor,
     tradeId,
-    kind: intent === 'close' ? 'trade_closed_order' : 'trade_reduced',
-    summary:
-      intent === 'close'
-        ? `Closed ${trade.label}`
-        : `Reduced ${trade.label} by ${(fraction * 100).toFixed(0)}%`,
-    payload: { orderId: result.order.id, fraction, intent },
-    ts: now,
+    intent,
+    fraction,
   });
-  if (closed) {
-    await recordActivity({
-      accountId,
-      tradeId,
-      kind: 'trade_closed',
-      summary: `${trade.label} is fully closed`,
-      payload: { orderId: result.order.id },
-      ts: now,
-    });
-  }
+  return committedTradeResult(committed, accountId);
+}
 
+async function committedTradeResult(
+  committed: CommittedTradeTransition,
+  accountId: string,
+): Promise<TradeCommandResult> {
   return {
-    trade: await getTradeDetailOrThrow(tradeId, accountId),
-    order: result.order,
-    fills: result.fills,
+    trade: await committedTradeDetail(committed.trade.id, accountId),
+    order: committed.order,
+    fills: committed.fills,
+    activities: committed.activities,
   };
+}
+
+// The transition is already durable here; a read failure must surface as
+// "committed" so callers never resubmit the economics.
+async function committedTradeDetail(tradeId: string, accountId: string): Promise<PaperTradeDetailDto> {
+  try {
+    return await getTradeDetailOrThrow(tradeId, accountId);
+  } catch (err) {
+    throw new CommittedReadError(err);
+  }
+}
+
+export class CommittedReadError extends Error {
+  constructor(readonly causeError: unknown) {
+    super('Paper command committed; reload to see the result');
+    this.name = 'CommittedReadError';
+  }
+}
+
+function toLegInputs(request: PlaceOrderRequest): OrderLegInput[] {
+  return request.legs.map((leg) => ({
+    side: leg.side,
+    optionRight: leg.optionRight,
+    underlying: leg.underlying,
+    expiry: leg.expiry,
+    strike: leg.strike,
+    quantity: leg.quantity,
+    quantityUnit: 'base',
+    preferredVenues: leg.preferredVenues ?? null,
+  }));
 }
 
 async function buildTradeSummary(
@@ -644,100 +596,6 @@ function formatMarketSourceLabel(value: VenueId): string {
   return value.toUpperCase();
 }
 
-async function appendTradeNote(
-  accountId: string,
-  tradeId: string,
-  request: CreatePaperTradeNoteRequest,
-  createdAt: Date,
-): Promise<void> {
-  await paperTradingStore.insertTradeNote({
-    id: newEntityId('ptn'),
-    tradeId,
-    kind: request.kind,
-    content: request.content.trim(),
-    tags: request.tags,
-    createdAt,
-  });
-  await recordActivity({
-    accountId,
-    tradeId,
-    kind: 'note_added',
-    summary: `${capitalize(request.kind)} note added`,
-    payload: { kind: request.kind, preview: request.content.slice(0, 160) },
-    ts: createdAt,
-  });
-}
-
-async function applyFillsToTrade(tradeId: string, fills: Fill[]): Promise<void> {
-  for (const fill of fills) {
-    const current = await paperTradingStore.listTradePositions(tradeId);
-    const prior = current.find((row) => tradeRowMatchesFill(row, fill));
-    const next = applyFillToPosition(prior ? tradeRowToPosition(prior) : null, fill);
-    await paperTradingStore.upsertTradePosition({
-      tradeId,
-      underlying: next.key.underlying,
-      expiry: next.key.expiry,
-      strike: next.key.strike,
-      optionRight: next.key.optionRight,
-      netQuantity: next.netQuantity,
-      avgEntryPriceUsd: next.avgEntryPriceUsd,
-      avgEntryIv: next.avgEntryIv,
-      realizedPnlUsd: next.realizedPnlUsd,
-      openedAt: next.openedAt,
-      lastFillAt: next.lastFillAt,
-    });
-  }
-  await syncTradeLifecycle(tradeId);
-}
-
-async function syncTradeLifecycle(tradeId: string): Promise<boolean> {
-  const trade = await paperTradingStore.getTrade(tradeId);
-  if (!trade) return false;
-  const positions = await paperTradingStore.listTradePositions(tradeId);
-  const allFlat = positions.length > 0 && positions.every((row) => row.netQuantity === 0);
-  const latestTs = positions.reduce<Date | null>(
-    (latest, row) => (!latest || row.lastFillAt > latest ? row.lastFillAt : latest),
-    trade.closedAt,
-  );
-  const nextStatus = allFlat ? 'closed' : 'open';
-  const nextClosedAt = allFlat ? latestTs : null;
-  if (trade.status === nextStatus && sameDate(trade.closedAt, nextClosedAt)) {
-    return allFlat;
-  }
-  await paperTradingStore.updateTrade({ ...trade, status: nextStatus, closedAt: nextClosedAt });
-  return allFlat;
-}
-
-async function recordActivity(input: {
-  accountId: string;
-  tradeId: string | null;
-  kind: string;
-  summary: string;
-  payload: unknown;
-  ts: Date;
-}) {
-  return paperTradingStore.insertTradeActivity(input);
-}
-
-async function placePaperOrder(request: PlaceOrderRequest, accountId: string): Promise<Awaited<ReturnType<typeof orderPlacementService.place>>> {
-  const legs: Array<Omit<OrderLeg, 'index'>> = request.legs.map((leg) => ({
-    side: leg.side,
-    optionRight: leg.optionRight,
-    underlying: leg.underlying,
-    expiry: leg.expiry,
-    strike: leg.strike,
-    quantity: leg.quantity,
-    quantityUnit: 'base',
-    preferredVenues: leg.preferredVenues ?? null,
-  }));
-  return orderPlacementService.place({
-    accountId,
-    legs,
-    venueFilter: request.venueFilter,
-    ...(request.clientOrderId ? { clientOrderId: request.clientOrderId } : {}),
-  });
-}
-
 function tradeRowToPosition(row: PaperTradePositionRow): Position {
   return {
     key: {
@@ -755,28 +613,6 @@ function tradeRowToPosition(row: PaperTradePositionRow): Position {
     openedAt: row.openedAt,
     lastFillAt: row.lastFillAt,
   };
-}
-
-function tradeRowMatchesFill(row: PaperTradePositionRow, fill: Fill): boolean {
-  return (
-    row.underlying === fill.underlying &&
-    row.expiry === fill.expiry &&
-    row.strike === fill.strike &&
-    row.optionRight === fill.optionRight
-  );
-}
-
-function formatOrderSummary(legs: OrderLeg[]): string {
-  return legs
-    .map(
-      (leg) =>
-        `${leg.side === 'buy' ? '+' : '-'}${leg.quantity} ${leg.strike}${leg.optionRight === 'call' ? 'C' : 'P'}`,
-    )
-    .join(' / ');
-}
-
-function oppositeSide(netQuantity: number): OrderSide {
-  return netQuantity > 0 ? 'sell' : 'buy';
 }
 
 function newEntityId(prefix: string): string {
@@ -820,10 +656,6 @@ function sameDate(left: Date | null, right: Date | null): boolean {
   return left.getTime() === right.getTime();
 }
 
-function capitalize(input: string): string {
-  return input[0]?.toUpperCase() ? `${input[0]!.toUpperCase()}${input.slice(1)}` : input;
-}
-
 export interface SettlementRunResult {
   fillsCount: number;
   settledTradeIds: string[];
@@ -831,257 +663,59 @@ export interface SettlementRunResult {
 }
 
 export interface SettlementResolvers {
+  actor: PaperActor;
   resolveSpot: (underlying: string, expiry: string, asOf: Date) => Promise<number | null>;
   log: { warn: (obj: object, msg: string) => void; info: (obj: object, msg: string) => void };
 }
 
-// Auto-settle every position whose expiry has passed for the given account.
-// One settlement fill is generated per (trade, leg) pair so multi-trade leg
-// ownership stays consistent with how user-initiated closes are recorded.
-// Idempotency: re-running this is safe because expired positions land at
-// netQuantity=0 after the first run, so they no longer match the listExpired
-// filter — and the settlement-price table never overwrites once captured.
+// Settles expired legs through the atomic executor: one transaction per open
+// trade leg plus any residual account quantity, each re-read under the account
+// lock so concurrent scanners cannot settle the same quantity twice.
 export async function settleExpiredPositionsForAccount(
   accountId: string,
   asOf: Date,
   resolvers: SettlementResolvers,
 ): Promise<SettlementRunResult> {
-  const expired = await paperTradingStore.listExpiredOpenPositions(accountId, asOf);
-  if (expired.length === 0) {
-    return { fillsCount: 0, settledTradeIds: [], skipped: [] };
-  }
-
-  const skipped: SettlementRunResult['skipped'] = [];
-  const settledTradeIds = new Set<string>();
-  let fillsCount = 0;
-
-  for (const pos of expired) {
-    const spot = await resolvers.resolveSpot(pos.underlying, pos.expiry, asOf);
-    if (spot == null) {
-      skipped.push({ underlying: pos.underlying, expiry: pos.expiry, reason: 'no_spot' });
-      continue;
-    }
-    const expiryAt = expiryInstantUtc(pos.expiry);
-    const venue = await pickAttributionVenue(accountId, pos);
-
-    const tradeRows = await listTradeRowsForLeg(accountId, pos);
-
-    if (tradeRows.length === 0) {
-      const fill = buildSettlementFill({
-        position: positionRowToBookPosition(pos),
-        venue,
-        settlementSpotUsd: spot,
-        asOf: expiryAt,
-      });
-      if (!fill) continue;
-      await persistSettlementFill(accountId, null, fill, expiryAt, resolvers.log);
-      fillsCount += 1;
-      continue;
-    }
-
-    for (const tradeRow of tradeRows) {
-      const tradePosition: Position = {
-        key: {
-          accountId,
-          underlying: pos.underlying,
-          expiry: pos.expiry,
-          strike: pos.strike,
-          optionRight: pos.optionRight,
-        },
-        netQuantity: tradeRow.netQuantity,
-        quantityUnit: 'base',
-        avgEntryPriceUsd: tradeRow.avgEntryPriceUsd,
-        avgEntryIv: null,
-        realizedPnlUsd: tradeRow.realizedPnlUsd,
-        openedAt: tradeRow.openedAt,
-        lastFillAt: tradeRow.lastFillAt,
-      };
-      const fill = buildSettlementFill({
-        position: tradePosition,
-        venue,
-        settlementSpotUsd: spot,
-        asOf: expiryAt,
-      });
-      if (!fill) continue;
-      await persistSettlementFill(accountId, tradeRow.tradeId, fill, expiryAt, resolvers.log);
-      fillsCount += 1;
-      settledTradeIds.add(tradeRow.tradeId);
-    }
-  }
-
-  return { fillsCount, settledTradeIds: [...settledTradeIds], skipped };
-}
-
-// Persists a synthesized settlement fill through the same write path that
-// user-initiated orders use: synthetic order row, fill row, account-level
-// position + cash, optional trade-row update + lifecycle close, activity row,
-// and WS broadcast. Mirrors the orchestration in executeTradeAction so the
-// dashboard sees identical event shapes.
-async function persistSettlementFill(
-  accountId: string,
-  tradeId: string | null,
-  fill: Fill,
-  ts: Date,
-  log: SettlementResolvers['log'],
-): Promise<void> {
-  const order: Order = {
-    id: fill.orderId,
-    clientOrderId: newClientOrderId(),
+  assertPaperWritesAllowed(accountId);
+  const result = await requireAtomicPaperExecutor().settleAccount({
     accountId,
-    mode: 'paper',
-    kind: 'market',
-    status: 'accepted',
-    legs: [
-      {
-        index: 0,
-        side: fill.side,
-        optionRight: fill.optionRight,
-        underlying: fill.underlying,
-        expiry: fill.expiry,
-        strike: fill.strike,
-        quantity: fill.quantity,
-        quantityUnit: 'base',
-        preferredVenues: [fill.venue],
-      },
-    ],
-    submittedAt: ts,
-    filledAt: ts,
-    rejectionReason: null,
-    totalDebitUsd: -fillCashDelta(fill),
-  };
-
-  await orderRepository.saveOrder(order);
-  await orderRepository.saveFills([fill]);
-  await orderRepository.updateOrderStatus({ ...order, status: 'filled' });
-
-  await applyFill(positionRepository, accountId, fill);
-
-  let tradeClosed = false;
-  if (tradeId) {
-    await paperTradingStore.insertTradeOrder({
-      tradeId,
-      orderId: order.id,
-      intent: 'settlement',
-      createdAt: ts,
-    });
-    await applyFillsToTrade(tradeId, [fill]);
-    const trade = await paperTradingStore.getTrade(tradeId);
-    tradeClosed = trade?.status === 'closed';
-  }
-
-  const settledLabel = `${fill.side === 'sell' ? '+' : '-'}${fill.quantity} ${fill.strike}${fill.optionRight === 'call' ? 'C' : 'P'} @ ${fill.priceUsd.toFixed(2)}`;
-  const activity = await paperTradingStore.insertTradeActivity({
-    accountId,
-    tradeId,
-    kind: 'trade_settled',
-    summary: `Auto-settled ${settledLabel}`,
-    payload: {
-      orderId: order.id,
-      fillId: fill.id,
-      underlying: fill.underlying,
-      expiry: fill.expiry,
-      strike: fill.strike,
-      optionRight: fill.optionRight,
-      intrinsicUsd: fill.priceUsd,
-      feesUsd: fill.feesUsd,
-      settlementSpotUsd: fill.underlyingSpotUsd,
-      tradeClosed,
-    },
-    ts,
+    actor: resolvers.actor,
+    asOf,
+    resolveSpot: (underlying, expiry) => resolvers.resolveSpot(underlying, expiry, asOf),
+    attributionVenue: (instrument) => pickAttributionVenue(accountId, instrument),
   });
 
-  paperEvents.emitOrder(orderToDto({ ...order, status: 'filled' }), [fillToDto(fill)]);
-  paperEvents.emitActivity(accountId, activityToDto(activity));
-  if (tradeId) {
+  const settledTradeIds = new Set<string>();
+  for (const event of result.events) {
+    if (event.tradeId) settledTradeIds.add(event.tradeId);
+    paperEvents.emitOrder(orderToDto(event.order), [fillToDto(event.fill)]);
+    paperEvents.emitActivity(accountId, activityToDto(event.activity));
+  }
+  for (const tradeId of settledTradeIds) {
     try {
-      const detail = await getTradeDetailOrThrow(tradeId, accountId);
-      paperEvents.emitTrade(detail);
+      paperEvents.emitTrade(await getTradeDetailOrThrow(tradeId, accountId));
     } catch (err: unknown) {
-      log.warn({ err: String(err), tradeId }, 'failed to emit settled trade detail');
+      resolvers.log.warn({ err: String(err), tradeId }, 'failed to emit settled trade detail');
     }
   }
-}
-
-async function listTradeRowsForLeg(
-  accountId: string,
-  pos: PaperPositionRow,
-): Promise<Array<{
-  tradeId: string;
-  netQuantity: number;
-  avgEntryPriceUsd: number;
-  realizedPnlUsd: number;
-  openedAt: Date;
-  lastFillAt: Date;
-}>> {
-  const trades = await paperTradingStore.listTrades(accountId, 'open', 500);
-  const matches: Array<{
-    tradeId: string;
-    netQuantity: number;
-    avgEntryPriceUsd: number;
-    realizedPnlUsd: number;
-    openedAt: Date;
-    lastFillAt: Date;
-  }> = [];
-  for (const trade of trades) {
-    const positions = await paperTradingStore.listTradePositions(trade.id);
-    for (const row of positions) {
-      if (row.netQuantity === 0) continue;
-      if (
-        row.underlying === pos.underlying &&
-        row.expiry === pos.expiry &&
-        row.strike === pos.strike &&
-        row.optionRight === pos.optionRight
-      ) {
-        matches.push({
-          tradeId: trade.id,
-          netQuantity: row.netQuantity,
-          avgEntryPriceUsd: row.avgEntryPriceUsd,
-          realizedPnlUsd: row.realizedPnlUsd,
-          openedAt: row.openedAt,
-          lastFillAt: row.lastFillAt,
-        });
-      }
-    }
-  }
-  return matches;
+  return {
+    fillsCount: result.events.length,
+    settledTradeIds: [...settledTradeIds],
+    skipped: result.skipped,
+  };
 }
 
 async function pickAttributionVenue(
   accountId: string,
-  pos: PaperPositionRow,
+  instrument: { underlying: string; expiry: string; strike: number; optionRight: 'call' | 'put' },
 ): Promise<VenueId> {
   const fills = await orderRepository.listFills(accountId, 1_000);
   const match = fills.find(
     (f) =>
-      f.underlying === pos.underlying &&
-      f.expiry === pos.expiry &&
-      f.strike === pos.strike &&
-      f.optionRight === pos.optionRight,
+      f.underlying === instrument.underlying &&
+      f.expiry === instrument.expiry &&
+      f.strike === instrument.strike &&
+      f.optionRight === instrument.optionRight,
   );
   return match?.venue ?? 'deribit';
-}
-
-function positionRowToBookPosition(row: PaperPositionRow): Position {
-  return {
-    key: {
-      accountId: row.accountId,
-      underlying: row.underlying,
-      expiry: row.expiry,
-      strike: row.strike,
-      optionRight: row.optionRight,
-    },
-    netQuantity: row.netQuantity,
-    quantityUnit: 'base',
-    avgEntryPriceUsd: row.avgEntryPriceUsd,
-    avgEntryIv: row.avgEntryIv,
-    realizedPnlUsd: row.realizedPnlUsd,
-    openedAt: row.openedAt,
-    lastFillAt: row.lastFillAt,
-  };
-}
-
-function expiryInstantUtc(expiryYmd: string): Date {
-  // Deribit settles at 08:00 UTC on the expiry date; we adopt this convention
-  // uniformly across venues for the synthetic settlement fill timestamp.
-  return new Date(`${expiryYmd}T08:00:00.000Z`);
 }

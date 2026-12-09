@@ -1,11 +1,13 @@
 import { fetchGateioSettlement } from '@oggregator/core';
 import type { FastifyBaseLogger } from 'fastify';
+import { paperWritesAllowed } from './paper-write-gate.js';
 import { settleExpiredPositionsForAccount } from './routes/paper/workspace.js';
 import { spotService } from './services.js';
 import { paperTradingStore } from './trading-services.js';
 
 const SETTLEMENT_HOUR_UTC = 8;
 const SETTLEMENT_MINUTE_UTC = 5;
+const SETTLEMENT_ACTOR = { kind: 'settlement', id: 'settlement-cron' } as const;
 
 let settlementTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -31,10 +33,21 @@ export async function runSettlementOnce(
   let totalFills = 0;
   let totalAccounts = 0;
   for (const accountId of accountIds) {
-    const result = await settleExpiredPositionsForAccount(accountId, asOf, {
-      resolveSpot: (underlying, expiry) => resolveSettlementSpot(underlying, expiry, asOf, log),
-      log,
-    });
+    if (!paperWritesAllowed(accountId)) {
+      log.warn({ accountId }, 'settlement skipped: paper writes halted');
+      continue;
+    }
+    let result: Awaited<ReturnType<typeof settleExpiredPositionsForAccount>>;
+    try {
+      result = await settleExpiredPositionsForAccount(accountId, asOf, {
+        actor: SETTLEMENT_ACTOR,
+        resolveSpot: (underlying, expiry) => resolveSettlementSpot(underlying, expiry, asOf, log),
+        log,
+      });
+    } catch (err: unknown) {
+      log.warn({ accountId, err: String(err) }, 'settlement failed for account');
+      continue;
+    }
     if (result.fillsCount > 0) {
       totalFills += result.fillsCount;
       totalAccounts += 1;

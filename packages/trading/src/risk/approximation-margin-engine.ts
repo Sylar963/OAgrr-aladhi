@@ -1,5 +1,4 @@
 import type { OptionRight } from '../book/order.js';
-import type { Position } from '../book/position.js';
 import type { QuoteKey, QuoteProvider } from '../gateways/quote-provider.js';
 import { MarginCheckUnavailableError } from '../book/errors.js';
 import type {
@@ -50,6 +49,27 @@ export class ApproximationMarginEngine implements MarginEngine {
   }
 
   async estimate(input: MarginEstimateInput): Promise<MarginEstimateResult> {
+    const spots = new Map<string, number | null>();
+    for (const key of this.requiredSpotKeys(input)) {
+      spots.set(spotKeyId(key), await this.spotForLeg(key, input.venueFilter));
+    }
+    return this.evaluate(input, (key) => spots.get(spotKeyId(key)) ?? null);
+  }
+
+  requiredSpotKeys(input: Pick<MarginEstimateInput, 'prospectiveLegs' | 'existingPositions'>): QuoteKey[] {
+    const keys: QuoteKey[] = [];
+    for (const leg of input.prospectiveLegs) {
+      if (leg.side === 'sell') keys.push(toQuoteKey(leg));
+    }
+    for (const pos of input.existingPositions) {
+      if (pos.netQuantity < 0) keys.push(toQuoteKey(pos.key));
+    }
+    return keys;
+  }
+
+  // Pure: every spot comes from `spotFor`, so callers can gather inputs before
+  // a transaction and evaluate under its lock without market-data I/O.
+  evaluate(input: MarginEstimateInput, spotFor: (key: QuoteKey) => number | null): MarginEstimateResult {
     const perLeg: MarginPerLegBreakdown[] = [];
     let prospectiveTotal = 0;
 
@@ -58,7 +78,7 @@ export class ApproximationMarginEngine implements MarginEngine {
         perLeg.push({ legIndex: leg.index, requiredUsd: 0, reason: 'long_premium' });
         continue;
       }
-      const spot = await this.spotForLeg(leg, input.venueFilter);
+      const spot = spotFor(toQuoteKey(leg));
       if (spot == null) {
         throw new MarginCheckUnavailableError(
           `Cannot estimate margin for leg ${leg.index}: spot price unavailable`,
@@ -71,7 +91,18 @@ export class ApproximationMarginEngine implements MarginEngine {
       perLeg.push({ legIndex: leg.index, requiredUsd: required, reason: 'short_approx' });
     }
 
-    const existingTotal = await this.existingShortMargin(input.existingPositions, input.venueFilter);
+    let existingTotal = 0;
+    for (const pos of input.existingPositions) {
+      if (pos.netQuantity >= 0) continue;
+      // Existing short: if spot is unavailable, fall back to strike — keeps the
+      // estimate conservative (slightly overstates margin) instead of throwing
+      // at order time, which would block all new trades whenever a venue feed
+      // is briefly down.
+      const useSpot = spotFor(toQuoteKey(pos.key)) ?? pos.key.strike;
+      const perBase = perBaseShortMargin(pos.key.optionRight, pos.key.strike, useSpot, this.opts);
+      existingTotal += perBase * Math.abs(pos.netQuantity);
+    }
+
     const requiredUsd = prospectiveTotal + existingTotal;
     const bufferUsd = Math.max(0, input.equityUsd * this.opts.bufferPct);
     const availableUsd = Math.max(0, input.equityUsd - bufferUsd);
@@ -99,34 +130,19 @@ export class ApproximationMarginEngine implements MarginEngine {
     }
     return null;
   }
+}
 
-  private async existingShortMargin(
-    positions: Position[],
-    venueFilter: import('@oggregator/core').VenueId[],
-  ): Promise<number> {
-    let total = 0;
-    for (const pos of positions) {
-      if (pos.netQuantity >= 0) continue;
-      const spot = await this.spotForLeg(
-        {
-          underlying: pos.key.underlying,
-          expiry: pos.key.expiry,
-          strike: pos.key.strike,
-          optionRight: pos.key.optionRight,
-        },
-        venueFilter,
-      );
-      // Existing short: if spot is unavailable, fall back to strike — keeps the
-      // estimate conservative (slightly overstates margin) instead of throwing
-      // at order time, which would block all new trades whenever a venue feed
-      // is briefly down.
-      const fallbackSpot = pos.key.strike;
-      const useSpot = spot ?? fallbackSpot;
-      const perBase = perBaseShortMargin(pos.key.optionRight, pos.key.strike, useSpot, this.opts);
-      total += perBase * Math.abs(pos.netQuantity);
-    }
-    return total;
-  }
+function toQuoteKey(key: QuoteKey): QuoteKey {
+  return {
+    underlying: key.underlying,
+    expiry: key.expiry,
+    strike: key.strike,
+    optionRight: key.optionRight,
+  };
+}
+
+export function spotKeyId(key: QuoteKey): string {
+  return `${key.underlying}|${key.expiry}|${key.strike}|${key.optionRight}`;
 }
 
 function perBaseShortMargin(

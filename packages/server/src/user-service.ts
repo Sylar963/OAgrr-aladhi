@@ -2,6 +2,7 @@ import { DEFAULT_ACCOUNT_ID, DEFAULT_INITIAL_CASH_USD } from '@oggregator/tradin
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { type FactorAgeMinutes, verifyClerkToken } from './clerk-verifier.js';
 import { fundedStore } from './funded-services.js';
+import { assertPaperWritesAllowed } from './paper-write-gate.js';
 import { paperTradingStore, usersStore } from './trading-services.js';
 
 export interface AuthenticatedUser {
@@ -55,6 +56,7 @@ export async function getUserByToken(token: string | null): Promise<Authenticate
 
   // First sign-in: create a paper account, then link it on the user row.
   const accountId = `acct_${crypto.randomUUID()}`;
+  assertPaperWritesAllowed(accountId);
   const user = await usersStore.provisionByClerkId({
     clerkUserId: identity.clerkUserId,
     email: identity.email,

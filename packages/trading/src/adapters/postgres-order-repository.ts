@@ -36,7 +36,7 @@ export class PostgresOrderRepository implements OrderRepository {
   }
 }
 
-function toOrderRow(order: Order): PaperOrderRow {
+export function toOrderRow(order: Order): PaperOrderRow {
   return {
     id: order.id,
     clientOrderId: order.clientOrderId,
@@ -52,7 +52,7 @@ function toOrderRow(order: Order): PaperOrderRow {
   };
 }
 
-function fromOrderRow(row: PaperOrderRow): Order {
+export function fromOrderRow(row: PaperOrderRow): Order {
   return {
     id: row.id,
     clientOrderId: row.clientOrderId,
@@ -71,7 +71,7 @@ function fromOrderRow(row: PaperOrderRow): Order {
   };
 }
 
-function toFillRow(fill: Fill): PaperFillRow {
+export function toFillRow(fill: Fill): PaperFillRow {
   return {
     id: fill.id,
     orderId: fill.orderId,
@@ -101,10 +101,11 @@ function toFillRow(fill: Fill): PaperFillRow {
     underlyingSpotUsd: fill.underlyingSpotUsd,
     source: fill.source,
     filledAt: fill.filledAt,
+    iv: fill.iv,
   };
 }
 
-function fromFillRow(row: PaperFillRow): Fill {
+export function fromFillRow(row: PaperFillRow): Fill {
   return {
     id: row.id,
     orderId: row.orderId,
@@ -125,10 +126,8 @@ function fromFillRow(row: PaperFillRow): Fill {
     nativeQuantityStep: row.nativeQuantityStep,
     nativePriceTick: row.nativePriceTick,
     priceUsd: row.priceUsd,
-    // IV at fill time is not persisted on paper_fills (we keep the rolled-up
-    // avgEntryIv on the position instead). On replay, individual fill IVs
-    // are unrecoverable — that's by design.
-    iv: null,
+    // Only atomic writers persist fill IV; legacy fills read back as null.
+    iv: row.iv ?? null,
     feesUsd: row.feesUsd,
     slippageUsd: row.slippageUsd,
     partialFill: row.partialFill,

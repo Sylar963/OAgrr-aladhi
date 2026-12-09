@@ -4,6 +4,7 @@ import { derivePositionStore } from '../../derive-position-store.js';
 import { paradexPositionStore } from '../../paradex-position-store.js';
 import { portfolioAssistantLiveRuns } from '../../portfolio-assistant-live-runs.js';
 import { thalexPositionStore } from '../../thalex-position-store.js';
+import { PaperWritesHaltedError, sendPaperWritesHalted } from '../../paper-write-gate.js';
 import { revokePrivateWebSockets } from '../../websocket-security.js';
 import { getUserByToken, syncUser } from '../../user-service.js';
 import {
@@ -31,6 +32,7 @@ export async function paperAuthRoute(app: FastifyInstance) {
       }
       return reply.send(result);
     } catch (error) {
+      if (error instanceof PaperWritesHaltedError) return sendPaperWritesHalted(reply);
       request.log.error({ err: String(error) }, 'paper auth sync failed');
       return reply.status(500).send({ error: 'internal_error', message: 'Failed to sync user' });
     }

@@ -1,7 +1,9 @@
 import { InitPaperAccountRequestSchema, type PaperAccountDto } from '@oggregator/protocol';
-import { DEFAULT_ACCOUNT_LABEL, DEFAULT_INITIAL_CASH_USD } from '@oggregator/trading';
+import { DEFAULT_ACCOUNT_LABEL, DEFAULT_INITIAL_CASH_USD, ResetDisabledError } from '@oggregator/trading';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { getAccount, paperTradingStore, resetAccount } from '../../trading-services.js';
+import { getAccount, paperTradingStore, requireAtomicPaperExecutor } from '../../trading-services.js';
+import { paperActor, sendPaperCommandError } from './command-errors.js';
+import { paperWritesAllowed, sendPaperWritesHalted } from '../../paper-write-gate.js';
 import { resolveScope } from './scope.js';
 
 function persistenceUnavailable() {
@@ -35,9 +37,25 @@ export async function paperAccountRoute(app: FastifyInstance) {
     }
     const id = await resolveScope(req, reply);
     if (id === null) return reply;
+    if (!paperWritesAllowed(id)) return sendPaperWritesHalted(reply);
     const label = fallbackLabel(req);
-    const account = await resetAccount(id, label, parsed.data.initialCashUsd);
-    return toDto(account, id, label);
+    try {
+      // Atomic modes never delete fill or cash history, so an existing account
+      // cannot be reset until an append-only account-generation design exists.
+      const result = await requireAtomicPaperExecutor().initializeAccount({
+        id,
+        label,
+        initialCashUsd: parsed.data.initialCashUsd,
+        createdAt: new Date(),
+        actor: paperActor(req),
+      });
+      if (result.status === 'already_initialized') throw new ResetDisabledError();
+      return toDto(result.account, id, label);
+    } catch (err) {
+      const sent = sendPaperCommandError(req, reply, err);
+      if (sent) return sent;
+      throw err;
+    }
   });
 }
 

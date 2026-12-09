@@ -103,6 +103,8 @@ describe('bootstrapServices — readiness transitions', () => {
     startResolves.ivHistory = true;
     getSurfaceGrid = null;
     delete process.env['DATABASE_URL'];
+    delete process.env['PAPER_ATOMIC_WRITES_MODE'];
+    delete process.env['PAPER_ATOMIC_WRITES_CONFIG_VERSION'];
     delete process.env['SHORT_STRADDLE_SNAPSHOTS_ENABLED'];
     delete process.env['SHORT_STRADDLE_SNAPSHOT_CACHE_PATH'];
     vi.resetModules();
@@ -203,6 +205,8 @@ describe('bootstrapServices — readiness transitions', () => {
 
   it('keeps IV history processing alive when the collector throws', async () => {
     process.env['DATABASE_URL'] = 'postgres://test:test@localhost:5432/test';
+    process.env['PAPER_ATOMIC_WRITES_MODE'] = 'halt';
+    process.env['PAPER_ATOMIC_WRITES_CONFIG_VERSION'] = 'test';
     process.env['SHORT_STRADDLE_SNAPSHOTS_ENABLED'] = 'true';
     process.env['SHORT_STRADDLE_SNAPSHOT_CACHE_PATH'] =
       `/tmp/ogg-short-straddle-services-${process.pid}.ndjson`;

@@ -2,6 +2,7 @@ import { getAllAdapters, getRegisteredVenues } from '@oggregator/core';
 import type { FastifyInstance } from 'fastify';
 import { SERVER_BOOT_TIME, SERVER_VERSION } from '../app.js';
 import { getFeedHealthSnapshot, getLivenessMaxMs, isFeedLivenessStale } from '../feed-health.js';
+import { paperWriteGateHealth } from '../paper-write-gate.js';
 import { currentReadinessStatus, isTrafficReady } from '../readiness.js';
 import { getRuntimeMetricsSnapshot } from '../runtime-metrics.js';
 import {
@@ -39,6 +40,7 @@ export async function healthRoute(app: FastifyInstance) {
       },
       runtime: getRuntimeMetricsSnapshot(),
       persistence: { flowOi: flowOiStore.getStatus() },
+      paperWrites: paperWriteGateHealth(),
       feeds: getFeedHealthSnapshot({
         spot: spotService,
         flow: flowService,

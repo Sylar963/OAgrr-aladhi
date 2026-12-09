@@ -1,5 +1,54 @@
 # @oggregator/trading
 
+## Worktree integration and deployment prerequisites (2026-12-09)
+
+The S0.5 atomic execution branch (`sim/s0-5-atomic-paper`, `22e1c4f6`) and
+trade-follow branch (`feat/followed-to-settlement`, `c4c0ed70`) are integrated together.
+Their original worktrees may still exist; use `git branch --merged main` to verify
+integration before removing a worktree with `git worktree remove`.
+
+The previously unapplied migrations were renumbered to follow current main:
+
+| Feature | Original filename | Integrated filename |
+| --- | --- | --- |
+| Atomic account writes | `0037_paper_atomic_execution.sql` | `0044_paper_atomic_execution.sql` |
+| Trade-follow samples | `0040_create_paper_trade_marks.sql` | `0045_create_paper_trade_marks.sql` |
+
+The atomic rollback is also named `0044_paper_atomic_execution.sql`. Do not rename
+an already-applied migration in a shared database: check its migration history first.
+These integration checks use only disposable local Postgres databases.
+
+Merging source does not deploy the website. `ogg-backend.service` runs
+`packages/server/dist/index.js` from `/home/aladhi/aladhi/OAgrr-aladhi` and serves
+`packages/web/dist`. Before a separately authorized production rollout:
+
+1. Prepare release artifacts in an isolated checkout. Back up the shared database,
+   inspect applied migration filenames, and run
+   `pnpm --filter @oggregator/db preflight:paper-atomic` against the intended database.
+   Reconciliation anomalies require investigation; the migration must not repair history.
+2. Stop all legacy Paper writers before applying migration `0044`. Never run old
+   and atomic writers concurrently. Include API, settlement, auth provisioning, and funded jobs.
+3. Apply the pending migrations, including `0044` and `0045`, through the normal
+   migration runner. Review every other pending migration before running it.
+4. Configure `PAPER_ATOMIC_WRITES_MODE` explicitly as `halt`, `allowlist`, or `all`,
+   and set `PAPER_ATOMIC_WRITES_CONFIG_VERSION=paper-atomic-v1`.
+   `allowlist` also requires `PAPER_ATOMIC_WRITES_ALLOWLIST`. Missing settings or
+   `legacy` mode cause the new backend to reject startup when a database is configured.
+5. Install the prepared production packages and web assets, then start the new backend in
+   `halt` for read-only checks. `halt` also blocks provisioning new Paper accounts.
+6. Follow the approved allowlist/canary rollout and check `/api/health` for
+   `paperWrites` mode/configuration before enabling broader account mutations.
+
+After any atomic mutation, emergency containment is `halt` with the additive schema
+retained. Do not restart the old writer artifact or drop account-version/audit columns.
+Destructive Paper reset remains disabled. Trade-follow recording is observational;
+its samples do not certify venue-exact fills or settlement conventions.
+
+Integration evidence: `pnpm precommit` passed all 5,098 application tests; the
+database and trading Postgres suites passed 37 and 31 functional tests against
+disposable Postgres 16; `pnpm --filter @oggregator/web build` passed. The optional
+performance certification remains unrun. No shared migration or deployment was performed.
+
 The paper-trading execution layer for oggregator. This package owns orders, fills, positions, cash, and PnL — sourced from the live cross-venue options chain that the rest of the monorepo aggregates.
 
 This document describes what the package **actually does** and, equally important, **what it does not do**. It is intentionally not framed as a "matching engine" — there is no order book, no matching algorithm, and no resting-order lifecycle. It is a **quote-sourced instant-fill simulator** built on top of the aggregator's live top-of-book data.

@@ -11,9 +11,12 @@ const enabled = process.env['PAPER_ATOMIC_PERF'] === '1';
 
 function timedPool(pool: Pool, samples: number[]): Pool {
   const connect = pool.connect.bind(pool);
+  const instrumented = new WeakSet<PoolClient>();
   const wrapped = Object.create(pool) as Pool;
   (wrapped as { connect: () => Promise<PoolClient> }).connect = async () => {
     const client = await connect();
+    if (instrumented.has(client)) return client;
+    instrumented.add(client);
     const query = client.query.bind(client) as (...args: unknown[]) => Promise<unknown>;
     let began = 0;
     (client as unknown as { query: (...args: unknown[]) => Promise<unknown> }).query = async (
@@ -22,7 +25,11 @@ function timedPool(pool: Pool, samples: number[]): Pool {
       const sql = typeof args[0] === 'string' ? args[0] : '';
       if (sql.startsWith('BEGIN')) began = performance.now();
       const result = await query(...args);
-      if (sql === 'COMMIT' && began > 0) samples.push(performance.now() - began);
+      if (sql === 'COMMIT' && began > 0) {
+        samples.push(performance.now() - began);
+        began = 0;
+      }
+      if (sql === 'ROLLBACK') began = 0;
       return result;
     };
     return client;
@@ -88,6 +95,7 @@ describe.runIf(enabled)('S0.5 performance budget (EV-SIM-005)', () => {
       );
       const wallMs = performance.now() - started;
       if (run === 0) continue;
+      expect(samples).toHaveLength(1_000);
       const sorted = [...samples].sort((a, b) => a - b);
       runs.push({
         p50: percentile(sorted, 50),
@@ -104,14 +112,18 @@ describe.runIf(enabled)('S0.5 performance budget (EV-SIM-005)', () => {
     const version = await db.pool.query<{ server_version: string }>('SHOW server_version');
     console.info(
       `[EV-SIM-005] postgres=${version.rows[0]!.server_version} pool=16 runs=${JSON.stringify(
-        runs.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Number(v.toFixed(2))]))),
+        runs.map((r) =>
+          Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Number(v.toFixed(2))])),
+        ),
       )} newIndexBytes=${indexBytes.rows[0]!.new_indexes} ledgerTotalBytes=${indexBytes.rows[0]!.ledger_total}`,
     );
     for (const run of runs) {
       expect(run.p95).toBeLessThanOrEqual(75);
       expect(run.p99).toBeLessThanOrEqual(150);
     }
-    const ratio = Number(indexBytes.rows[0]!.new_indexes) / Number(indexBytes.rows[0]!.ledger_total);
-    expect(ratio).toBeLessThanOrEqual(0.25);
+    const newIndexBytes = Number(indexBytes.rows[0]!.new_indexes);
+    const existingLedgerBytes = Number(indexBytes.rows[0]!.ledger_total) - newIndexBytes;
+    // CR-SIM-008 bounds small-table overhead where fixed B-tree pages dominate the ratio.
+    expect(newIndexBytes).toBeLessThanOrEqual(Math.max(512 * 1_024, existingLedgerBytes * 0.25));
   }, 600_000);
 });

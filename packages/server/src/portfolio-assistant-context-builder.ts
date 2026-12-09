@@ -18,6 +18,7 @@ import type {
 } from '@oggregator/db';
 import type {
   PortfolioAssistantIntent,
+  PortfolioAssistantHistoryAudit,
   PortfolioAssistantProgress,
   PortfolioAssistantComparison,
   BreakEvenIvRow,
@@ -245,6 +246,7 @@ export interface PortfolioAssistantContext {
   shockFacts: PortfolioAssistantShockFacts | null;
   accountingFacts: PortfolioAccounting | null;
   tradeHistoryFacts: PortfolioAssistantTradeHistoryFacts | null;
+  historyAuditFacts?: PortfolioAssistantHistoryAudit | undefined;
   /** Venue account equity, cash holdings, margin and the cash ledger; null when the source has none. */
   accountEquityFacts: PortfolioAssistantAccountEquityFacts | null;
   /** Durable preferences of the asking user only; null when nothing is remembered. */
@@ -280,7 +282,6 @@ const COMPACT_CHAIN_STRIKE_BAND = 0.07;
 const CHAIN_BOTH_SIDES_BAND = 0.02;
 const TERM_STRUCTURE_EXPIRY_LIMIT = 12;
 const PRICE_LEVEL_LOOKBACK_DAYS = 365;
-const TRADE_LOAD_LIMIT = 1_000;
 export const TRADE_CONTEXT_LIMIT = 100;
 const COMPACT_TRADE_CONTEXT_LIMIT = 30;
 const PAYOFF_POINT_STRIDE = 3;
@@ -694,6 +695,17 @@ export function compactPortfolioAssistantContext(
               context.tradeHistoryFacts.trades.slice(0, COMPACT_TRADE_CONTEXT_LIMIT),
             ),
           },
+    ...(context.historyAuditFacts
+      ? {
+          historyAuditFacts: {
+            ...context.historyAuditFacts,
+            includedFillCount: Math.min(
+              context.historyAuditFacts.includedFillCount,
+              COMPACT_TRADE_CONTEXT_LIMIT,
+            ),
+          },
+        }
+      : {}),
     accountEquityFacts:
       context.accountEquityFacts == null
         ? null
@@ -746,6 +758,7 @@ export interface AssemblePortfolioAssistantContextInput {
   horizonScenarios: PortfolioHorizonScenarios | null;
   marketFacts: PortfolioAssistantMarketFacts;
   tradeHistoryFacts: PortfolioAssistantTradeHistoryFacts | null;
+  historyAuditFacts?: PortfolioAssistantHistoryAudit;
   accountEquityFacts?: PortfolioAssistantAccountEquityFacts | null;
   userMemoryFacts?: PortfolioAssistantUserMemoryFacts | null;
   levelInputs?: PortfolioAssistantLevelInputs | null;
@@ -892,6 +905,7 @@ export function assemblePortfolioAssistantContext(
         : toShockFacts(metrics.shockGrid, metrics.shockGridMeta),
     accountingFacts: metrics.accounting,
     tradeHistoryFacts: input.tradeHistoryFacts,
+    ...(input.historyAuditFacts ? { historyAuditFacts: input.historyAuditFacts } : {}),
     accountEquityFacts: input.accountEquityFacts ?? null,
     userMemoryFacts: input.userMemoryFacts ?? null,
     bookVsMarketFacts:
@@ -946,6 +960,10 @@ export class PortfolioAssistantContextBuilder {
     private readonly paradexAccount:
       | ((accountId: string) => Promise<ParadexAccountSummary | null>)
       | null = null,
+    private readonly historyCheckedAt: (
+      accountId: string,
+      source: PortfolioSource,
+    ) => number | null = () => null,
   ) {}
 
   private async buildAccountEquity(
@@ -1106,26 +1124,52 @@ export class PortfolioAssistantContextBuilder {
   private async buildTradeHistory(
     input: BuildPortfolioAssistantContextInput,
     limitations: string[],
-  ): Promise<PortfolioAssistantTradeHistoryFacts | null> {
-    if (!isLedgerVenue(input.source)) return null;
+  ): Promise<{
+    facts: PortfolioAssistantTradeHistoryFacts | null;
+    audit: PortfolioAssistantHistoryAudit;
+  }> {
+    const iso = (value: number | null) => (value == null ? null : new Date(value).toISOString());
+    const audit: PortfolioAssistantHistoryAudit = {
+      status: 'unsupported',
+      recordedFillCount: null,
+      includedFillCount: 0,
+      firstFillAt: null,
+      lastFillAt: null,
+      lastSyncedAt: null,
+      lastCheckedAt: iso(this.historyCheckedAt(input.accountId, input.source)),
+      premiumBoughtUsd: null,
+      premiumSoldUsd: null,
+      feesUsd: null,
+      realizedPnlUsd: null,
+      fillsWithoutFee: null,
+      fillsWithoutRealizedPnl: null,
+    };
+    if (!isLedgerVenue(input.source)) return { facts: null, audit };
     if (!this.tradeLedger?.enabled) {
+      audit.status = 'disabled';
       limitations.push(
         'Venue trade history is unavailable because the trade ledger is not configured.',
       );
-      return null;
+      return { facts: null, audit };
     }
     if (!this.ledgerMatchesSession(input.accountId, input.source)) {
+      audit.status = 'testnet';
       limitations.push(
         'Venue trade history is not shown for a testnet session; the ledger holds mainnet fills only.',
       );
-      return null;
+      return { facts: null, audit };
     }
     try {
-      const trades = await this.tradeLedger.loadTrades(
-        this.ledgerAccountId(input.accountId, input.source),
-        input.source,
-        TRADE_LOAD_LIMIT,
-      );
+      const identity = this.ledgerAccountId(input.accountId, input.source);
+      const [trades, summary] = await Promise.all([
+        this.tradeLedger.loadTrades(
+          identity,
+          input.source,
+          TRADE_CONTEXT_LIMIT + 1,
+          input.underlying ?? undefined,
+        ),
+        this.tradeLedger.loadTradeSummary(identity, input.source, input.underlying ?? undefined),
+      ]);
       if (input.source === 'paradex') {
         limitations.push(
           'Paradex option fills are initially imported from the last 90 days and updated incrementally. Recorded history may not cover account inception; perpetual fills and funding are excluded from option accounting.',
@@ -1137,15 +1181,41 @@ export class PortfolioAssistantContextBuilder {
         input.underlying,
         TRADE_CONTEXT_LIMIT,
       );
+      facts.truncated = facts.truncated || summary.tradeCount > facts.trades.length;
       if (facts.truncated) {
         limitations.push(
           `tradeHistoryFacts lists the ${TRADE_CONTEXT_LIMIT} most recent trades; accountingFacts totals cover recorded history, not guaranteed lifetime coverage.`,
         );
       }
-      return facts;
+      return {
+        facts,
+        audit: {
+          ...audit,
+          status:
+            summary.lastSyncedAtMs == null
+              ? 'not_synced'
+              : summary.tradeCount > 0
+                ? 'available'
+                : 'empty',
+          recordedFillCount: summary.lastSyncedAtMs == null ? null : summary.tradeCount,
+          includedFillCount: facts.trades.length,
+          firstFillAt: iso(summary.historyFromMs),
+          lastFillAt: iso(summary.lastTradeAtMs),
+          lastSyncedAt: iso(summary.lastSyncedAtMs),
+          premiumBoughtUsd: summary.lastSyncedAtMs == null ? null : summary.grossBuyPremiumUsd,
+          premiumSoldUsd: summary.lastSyncedAtMs == null ? null : summary.grossSellPremiumUsd,
+          feesUsd: summary.knownFeesUsd == null ? null : roundCents(summary.knownFeesUsd),
+          realizedPnlUsd:
+            summary.realizedPnlUsd == null ? null : roundCents(summary.realizedPnlUsd),
+          fillsWithoutFee: summary.lastSyncedAtMs == null ? null : summary.fillsWithoutFee,
+          fillsWithoutRealizedPnl:
+            summary.lastSyncedAtMs == null ? null : summary.fillsWithoutRealizedPnl,
+        },
+      };
     } catch {
+      audit.status = 'failed';
       limitations.push('Venue trade history could not be loaded.');
-      return null;
+      return { facts: null, audit };
     }
   }
 
@@ -1175,7 +1245,7 @@ export class PortfolioAssistantContextBuilder {
     const limitations: string[] = [];
     if (policy.history) input.onProgress?.('loading_history');
     if (policy.market) input.onProgress?.('checking_quotes');
-    const [tradeHistoryFacts, levelInputs, accountEquityFacts, marketFacts] = await Promise.all([
+    const [history, levelInputs, accountEquityFacts, marketFacts] = await Promise.all([
       policy.history ? this.buildTradeHistory(input, limitations) : null,
       policy.market
         ? this.buildLevelInputs(snapshot.metrics.pnlCurve.underlying, snapshot.positions)
@@ -1206,7 +1276,8 @@ export class PortfolioAssistantContextBuilder {
       legsWithMarks: runtime.legsWithMarks(),
       horizonScenarios,
       marketFacts,
-      tradeHistoryFacts,
+      tradeHistoryFacts: history?.facts ?? null,
+      ...(history ? { historyAuditFacts: history.audit } : {}),
       accountEquityFacts,
       userMemoryFacts: input.userMemoryFacts ?? null,
       levelInputs,

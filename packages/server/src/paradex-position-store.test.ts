@@ -25,7 +25,10 @@ function memoryLedger(): ExchangePortfolioLedgerStore {
       grossSellPremiumUsd: 0,
       knownFeesUsd: 0.5,
       realizedPnlUsd: 2,
+      fillsWithoutFee: 0,
+      fillsWithoutRealizedPnl: 0,
       historyFromMs: Date.UTC(2026, 10, 17),
+      lastTradeAtMs: Date.UTC(2026, 10, 17),
       lastSyncedAtMs: Date.now(),
     })),
     dispose: vi.fn(async () => {}),
@@ -151,11 +154,15 @@ describe('Paradex durable account scope', () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(ledger.upsertTrades).toHaveBeenCalledTimes(1);
       const anchorReads = vi.mocked(ledger.loadTrades).mock.calls.length;
+      const lastCheck = store.lastHistoryCheckAt('alice');
+      expect(lastCheck).toBe(at);
       await vi.advanceTimersByTimeAsync(60_000);
+      expect(store.lastHistoryCheckAt('alice')).toBe(at + 60_000);
       expect(ledger.upsertTrades).toHaveBeenCalledTimes(1);
       expect(ledger.loadTrades).toHaveBeenCalledTimes(anchorReads);
     } finally {
       await store.dispose();
+      expect(store.lastHistoryCheckAt('alice')).toBeNull();
       vi.useRealTimers();
     }
   });

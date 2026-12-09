@@ -424,15 +424,30 @@ the wire format, so `rejected_input`, `timeout` and `failed` stay distinguishabl
 `/api/health` metrics.
 
 Private portfolio positions, scenarios and venue trade history remain scoped to the
-authenticated context attached by Oggregator. For Thalex and Derive portfolios the
+authenticated context attached by Oggregator. For Thalex, Derive and Paradex portfolios the
 context includes `tradeHistoryFacts`: the 100 most recent fills (30 when compacted)
 from the Postgres trade ledger, filtered to the thread underlying, and `totals` over
 exactly the listed fills (recomputed after compaction): fill count, first and last fill,
 fees with the count of fills without a fee, premium bought and sold, realized PnL with
 the counts of fills with and without it (null when none report it), fees over the newest
 5/10/20 fills, and a per-instrument breakdown capped at 10. Lifetime totals
-stay in `accountingFacts`. The ledger fills while the venue connection is active, so
-history starts at the first sync (`historyFromMs`). This MCP connection does not provide all private
+stay in `accountingFacts`, over recorded history only. History questions also receive
+`historyAuditFacts`, computed directly from the scoped ledger: full recorded count,
+first/latest fill, last persisted import, included count, premiums, known fees, reported
+realized P&L, and missing-value counts. Unknown fees/P&L stay null. Saved answer evidence
+retains this audit and the existing evidence panel displays coverage independently of
+the model's prose. Compaction changes the included count, never the recorded totals.
+Underlying filtering happens in SQL before limiting the fill list. Audit questions omit
+market/scenario sections, and each request places current context after replayed history,
+immediately before the latest question.
+
+The ledger fills while the venue connection is active; `historyFromMs` is the earliest
+recorded fill, not a guarantee of continuous coverage or account inception. Paradex initially
+imports 90 days of options and excludes perpetual fills and funding. Its `lastCheckedAt`
+tracks successful venue reads in the current connection even when no new fills need a
+database write; `lastSyncedAt` tracks the persisted import. Other sources leave the live
+check time unavailable. No additional polling, database migration or private-history MCP
+tools are introduced by this audit. This MCP connection does not provide all private
 platform data or the separate TradFi backend. New private tools require server-bound
 user scope; never accept a model-provided account ID as authorization.
 

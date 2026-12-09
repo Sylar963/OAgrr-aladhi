@@ -31,8 +31,9 @@ export function buildHermesChatMessages(
       role: 'system',
       content: `Session scope ${sessionScope}: an internal routing value, not user data. Never mention it.`,
     },
+    ...request.conversationMessages.slice(0, -1),
     { role: 'user', content: request.contextMessage },
-    ...request.conversationMessages,
+    ...request.conversationMessages.slice(-1),
   ];
 }
 
@@ -84,7 +85,11 @@ async function* parseUpstreamEvents(
           .map((line) => line.slice(5).trimStart())
           .join('\n');
         if (!data || data === '[DONE]') continue;
-        const eventName = frame.split(/\r?\n/).find((line) => line.startsWith('event:'))?.slice(6).trim();
+        const eventName = frame
+          .split(/\r?\n/)
+          .find((line) => line.startsWith('event:'))
+          ?.slice(6)
+          .trim();
         if (eventName === 'hermes.tool.progress') {
           const progress = ToolProgressSchema.safeParse(JSON.parse(data));
           if (progress.success) onToolProgress?.(progress.data);

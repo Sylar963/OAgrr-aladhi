@@ -186,6 +186,33 @@ describe('Hermes evidence and expanded chat', () => {
     expect(onAction).toHaveBeenCalledWith('positions', EVIDENCE);
   });
 
+  it('shows saved recorded coverage independently of the model answer', () => {
+    const evidence: PortfolioAssistantEvidence = {
+      ...EVIDENCE,
+      historyAudit: {
+        status: 'available',
+        recordedFillCount: 250,
+        includedFillCount: 30,
+        firstFillAt: '2026-10-01T00:00:00.000Z',
+        lastFillAt: '2026-10-07T00:00:00.000Z',
+        lastSyncedAt: '2026-10-07T00:01:00.000Z',
+        lastCheckedAt: null,
+        premiumBoughtUsd: 100,
+        premiumSoldUsd: 200,
+        feesUsd: null,
+        realizedPnlUsd: null,
+        fillsWithoutFee: 250,
+        fillsWithoutRealizedPnl: 250,
+      },
+    };
+    render(<Evidence evidence={evidence} generatedAt={1} />);
+    expect(screen.getByText('Recorded fills: 250 · Fills in this answer: 30')).toBeTruthy();
+    expect(
+      screen.getByText('Recorded fills available; lifetime coverage is unverified.'),
+    ).toBeTruthy();
+    expect(screen.getByText('Last successful venue check: Unavailable')).toBeTruthy();
+  });
+
   it('expands accessibly, preserves the draft, and restores the page on Escape', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(

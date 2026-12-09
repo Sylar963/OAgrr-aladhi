@@ -38,6 +38,7 @@ export class ParadexPositionStore implements PositionStore {
   private readonly historyFrom = new Map<string, number>();
   private readonly seenTrades = new WeakMap<ParadexPrivateClient, Map<string, string>>();
   private readonly historyInitialized = new WeakSet<ParadexPrivateClient>();
+  private readonly historyChecks = new WeakMap<ParadexPrivateClient, number>();
   private readonly persistence: VenuePositionPersistence;
   private readonly testnetPersistence = new VenuePositionPersistence(
     'paradex',
@@ -62,6 +63,11 @@ export class ParadexPositionStore implements PositionStore {
 
   ledgerAccountId(accountId: string): string {
     return this.ledgerAccounts.get(accountId) ?? accountId;
+  }
+
+  lastHistoryCheckAt(accountId: string): number | null {
+    const client = this.clients.get(accountId);
+    return client == null ? null : (this.historyChecks.get(client) ?? null);
   }
 
   environment(accountId: string): 'prod' | 'test' | null {
@@ -227,6 +233,7 @@ export class ParadexPositionStore implements PositionStore {
       const startedAt = Date.now();
       const trades = await client.fetchOptionTrades(fromMs);
       if (!isCurrent()) return;
+      this.historyChecks.set(client, Date.now());
       const seen = this.seenTrades.get(client) ?? new Map<string, string>();
       this.seenTrades.set(client, seen);
       const changed = trades.filter((trade) => seen.get(trade.tradeId) !== JSON.stringify(trade));

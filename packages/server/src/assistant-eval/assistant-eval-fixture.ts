@@ -6,6 +6,7 @@ import {
   ExpiryRiskWindowSchema,
   PortfolioAccountingSchema,
   PortfolioAssistantMemoryCategorySchema,
+  PortfolioAssistantHistoryAuditSchema,
   PortfolioAssistantMessageSchema,
   PortfolioPnlCurveStatusSchema,
   PortfolioSourceSchema,
@@ -298,6 +299,7 @@ const PortfolioAssistantContextSchema = z.object({
     })
     .nullable(),
   accountingFacts: protocol(PortfolioAccountingSchema).nullable(),
+  historyAuditFacts: protocol(PortfolioAssistantHistoryAuditSchema).optional(),
   tradeHistoryFacts: z
     .object({
       venue: protocol(ExchangePortfolioVenueSchema),

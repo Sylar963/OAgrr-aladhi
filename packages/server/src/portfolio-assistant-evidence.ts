@@ -183,5 +183,6 @@ export function buildAssistantEvidence(
           ? ['positions', 'scenario', 'alternatives']
           : ['positions', 'alternatives'],
     comparison,
+    ...(context.historyAuditFacts ? { historyAudit: context.historyAuditFacts } : {}),
   });
 }

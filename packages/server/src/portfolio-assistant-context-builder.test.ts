@@ -5,6 +5,12 @@ import {
   type ThalexAccountLedger,
 } from '@oggregator/core';
 import type { PortfolioPnlCurve, ShockGridCell } from '@oggregator/protocol';
+import {
+  NoopExchangePortfolioLedgerStore,
+  type ExchangePortfolioLedgerStore,
+  type ExchangeTradeSummary,
+  type PersistedExchangeTrade,
+} from '@oggregator/db';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PortfolioRefStore } from './assistant-market/portfolio-ref.js';
@@ -12,6 +18,7 @@ import type { AssistantMarketDataReader } from './assistant-market/market-data-r
 import { SyntheticMarket } from './assistant-eval/synthetic-market.js';
 import { readPortfolioAssistantConfiguration } from './portfolio-assistant-configuration.js';
 import type { PortfolioAssistantContext } from './portfolio-assistant-context-builder.js';
+import { buildAssistantEvidence } from './portfolio-assistant-evidence.js';
 
 vi.mock('./portfolio-services.js', () => ({
   bootstrapPortfolioForAccount: vi.fn(async () => undefined),
@@ -21,6 +28,7 @@ vi.mock('./portfolio-services.js', () => ({
 const services = await import('./portfolio-services.js');
 const {
   assemblePortfolioAssistantContext,
+  compactPortfolioAssistantContext,
   buildAccountEquityFacts,
   buildRiskBudgetFacts,
   CONTEXT_COMPACTED_LIMITATION,
@@ -350,6 +358,144 @@ describe('assemblePortfolioAssistantContext', () => {
 describe('PortfolioAssistantContextBuilder', () => {
   beforeEach(() => {
     vi.mocked(services.getOrCreatePortfolioRuntime).mockReturnValue(diagonalRuntime());
+  });
+
+  function historyLedger(
+    summary: Partial<ExchangeTradeSummary> = {},
+    trades: PersistedExchangeTrade[] = [],
+  ): ExchangePortfolioLedgerStore {
+    const noop = new NoopExchangePortfolioLedgerStore();
+    return {
+      enabled: true,
+      loadPositions: noop.loadPositions,
+      replacePositions: noop.replacePositions,
+      upsertTrades: noop.upsertTrades,
+      dispose: noop.dispose,
+      loadTrades: vi.fn(async () => trades),
+      loadTradeSummary: vi.fn(async () => ({
+        ...(await noop.loadTradeSummary(ACCOUNT, 'paradex')),
+        ...summary,
+      })),
+    };
+  }
+
+  it('audits all recorded Paradex BTC fills independently of the bounded list and cached accounting', async () => {
+    const first = NOW - 80 * 86_400_000;
+    const trades: PersistedExchangeTrade[] = Array.from({ length: 101 }, (_, index) => ({
+      tradeId: `fill-${index}`,
+      orderId: 'order',
+      groupId: null,
+      instrumentName: 'BTC-USD-30OCT26-85000-C',
+      underlying: 'BTC',
+      expiry: '2026-10-30',
+      strike: 85_000,
+      optionRight: 'call',
+      direction: 'sell',
+      amount: 1,
+      priceUsd: 100,
+      feeUsd: null,
+      realizedPnlUsd: null,
+      liquidityRole: null,
+      timestampMs: NOW - index * 1000,
+    }));
+    const ledger = historyLedger(
+      {
+        tradeCount: 250,
+        grossBuyPremiumUsd: 1000,
+        grossSellPremiumUsd: 5000,
+        knownFeesUsd: 12.34,
+        realizedPnlUsd: null,
+        fillsWithoutFee: 200,
+        fillsWithoutRealizedPnl: 250,
+        historyFromMs: first,
+        lastTradeAtMs: NOW,
+        lastSyncedAtMs: NOW - 60_000,
+      },
+      trades,
+    );
+    const builder = new PortfolioAssistantContextBuilder(
+      readPortfolioAssistantConfiguration({}),
+      null,
+      ledger,
+      () => NOW,
+      new PortfolioRefStore(),
+      () => true,
+      null,
+      () => 'mainnet',
+      () => 'scoped-paradex-wallet',
+      null,
+      () => NOW,
+    );
+    const context = await builder.buildPortfolioAssistantContext({
+      accountId: ACCOUNT,
+      source: 'paradex',
+      underlying: 'BTC',
+      forwardDays: 0,
+      question:
+        'Audit my available trading history: report the recorded trade count, earliest recorded trade, last sync, number of fills included in this answer, and any missing coverage. Then analyze my fees and realized P&L, separating recent fills from totals over recorded history.',
+    });
+    expect(ledger.loadTrades).toHaveBeenCalledWith('scoped-paradex-wallet', 'paradex', 101, 'BTC');
+    expect(ledger.loadTradeSummary).toHaveBeenCalledWith('scoped-paradex-wallet', 'paradex', 'BTC');
+    expect(context.contextSelection?.intent).toBe('accounting');
+    expect(context.horizonScenarios).toBeNull();
+    expect(context.marketFacts.underlyings).toEqual([]);
+    expect(context.tradeHistoryFacts?.trades).toHaveLength(100);
+    expect(context.tradeHistoryFacts?.truncated).toBe(true);
+    expect(context.historyAuditFacts).toMatchObject({
+      status: 'available',
+      recordedFillCount: 250,
+      includedFillCount: 100,
+      firstFillAt: new Date(first).toISOString(),
+      lastFillAt: new Date(NOW).toISOString(),
+      lastSyncedAt: new Date(NOW - 60_000).toISOString(),
+      lastCheckedAt: new Date(NOW).toISOString(),
+      feesUsd: 12.34,
+      realizedPnlUsd: null,
+      fillsWithoutRealizedPnl: 250,
+    });
+    const compact = compactPortfolioAssistantContext(context, []);
+    expect(compact.historyAuditFacts).toEqual({
+      ...context.historyAuditFacts,
+      includedFillCount: 30,
+    });
+    const evidence = buildAssistantEvidence(compact, 'Audit my history', []);
+    expect(evidence.historyAudit).toEqual(compact.historyAuditFacts);
+    expect(JSON.stringify(evidence)).not.toContain('scoped-paradex-wallet');
+  });
+
+  it.each([
+    ['empty', true, true, NOW],
+    ['not_synced', true, true, null],
+    ['disabled', false, true, null],
+    ['testnet', true, false, null],
+    ['failed', true, true, NOW],
+  ] as const)('reports %s history without inventing totals', async (status, enabled, matches, syncedAt) => {
+    const ledger = historyLedger({ lastSyncedAtMs: syncedAt });
+    const scopedLedger = { ...ledger, enabled };
+    if (status === 'failed') vi.mocked(ledger.loadTrades).mockRejectedValue(new Error('offline'));
+    const builder = new PortfolioAssistantContextBuilder(
+      readPortfolioAssistantConfiguration({}),
+      null,
+      scopedLedger,
+      () => NOW,
+      new PortfolioRefStore(),
+      () => matches,
+    );
+    const context = await builder.buildPortfolioAssistantContext({
+      accountId: ACCOUNT,
+      source: 'paradex',
+      underlying: 'BTC',
+      forwardDays: 0,
+      question: 'Audit my trading history',
+    });
+    expect(context.historyAuditFacts).toMatchObject({
+      status,
+      includedFillCount: 0,
+      feesUsd: null,
+      realizedPnlUsd: null,
+    });
+    expect(context.historyAuditFacts?.recordedFillCount).toBe(status === 'empty' ? 0 : null);
+    if (!enabled || !matches) expect(ledger.loadTrades).not.toHaveBeenCalled();
   });
 
   it('mints a resolvable portfolioRef and attaches riskBudgetFacts', async () => {

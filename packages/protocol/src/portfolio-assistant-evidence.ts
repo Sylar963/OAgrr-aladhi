@@ -92,6 +92,31 @@ export const PortfolioAssistantComparisonSchema = z.object({
 });
 export type PortfolioAssistantComparison = z.infer<typeof PortfolioAssistantComparisonSchema>;
 
+export const PortfolioAssistantHistoryAuditSchema = z.object({
+  status: z.enum([
+    'available',
+    'empty',
+    'not_synced',
+    'disabled',
+    'testnet',
+    'failed',
+    'unsupported',
+  ]),
+  recordedFillCount: z.number().int().nonnegative().nullable(),
+  includedFillCount: z.number().int().nonnegative(),
+  firstFillAt: z.string().datetime().nullable(),
+  lastFillAt: z.string().datetime().nullable(),
+  lastSyncedAt: z.string().datetime().nullable(),
+  lastCheckedAt: z.string().datetime().nullable(),
+  premiumBoughtUsd: z.number().nullable(),
+  premiumSoldUsd: z.number().nullable(),
+  feesUsd: z.number().nullable(),
+  realizedPnlUsd: z.number().nullable(),
+  fillsWithoutFee: z.number().int().nonnegative().nullable(),
+  fillsWithoutRealizedPnl: z.number().int().nonnegative().nullable(),
+});
+export type PortfolioAssistantHistoryAudit = z.infer<typeof PortfolioAssistantHistoryAuditSchema>;
+
 export const PortfolioAssistantEvidenceSchema = z.object({
   version: z.literal(1),
   intent: PortfolioAssistantIntentSchema,
@@ -111,5 +136,6 @@ export const PortfolioAssistantEvidenceSchema = z.object({
   gaps: z.array(z.string()),
   actions: z.array(PortfolioAssistantActionSchema),
   comparison: PortfolioAssistantComparisonSchema.nullable(),
+  historyAudit: PortfolioAssistantHistoryAuditSchema.optional(),
 });
 export type PortfolioAssistantEvidence = z.infer<typeof PortfolioAssistantEvidenceSchema>;

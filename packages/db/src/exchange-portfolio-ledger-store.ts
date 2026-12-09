@@ -39,9 +39,12 @@ export interface ExchangeTradeSummary {
   tradeCount: number;
   grossBuyPremiumUsd: number;
   grossSellPremiumUsd: number;
-  knownFeesUsd: number;
-  realizedPnlUsd: number;
+  knownFeesUsd: number | null;
+  realizedPnlUsd: number | null;
+  fillsWithoutFee: number;
+  fillsWithoutRealizedPnl: number;
   historyFromMs: number | null;
+  lastTradeAtMs: number | null;
   lastSyncedAtMs: number | null;
 }
 
@@ -67,6 +70,7 @@ export interface ExchangePortfolioLedgerStore {
     accountId: string,
     venue: ExchangePortfolioVenue,
     limit: number,
+    underlying?: string,
   ): Promise<PersistedExchangeTrade[]>;
   loadTradeSummary(
     accountId: string,
@@ -100,6 +104,7 @@ export class NoopExchangePortfolioLedgerStore implements ExchangePortfolioLedger
     _accountId: string,
     _venue: ExchangePortfolioVenue,
     _limit: number,
+    _underlying?: string,
   ): Promise<PersistedExchangeTrade[]> {
     return [];
   }
@@ -112,9 +117,12 @@ export class NoopExchangePortfolioLedgerStore implements ExchangePortfolioLedger
       tradeCount: 0,
       grossBuyPremiumUsd: 0,
       grossSellPremiumUsd: 0,
-      knownFeesUsd: 0,
-      realizedPnlUsd: 0,
+      knownFeesUsd: null,
+      realizedPnlUsd: null,
+      fillsWithoutFee: 0,
+      fillsWithoutRealizedPnl: 0,
       historyFromMs: null,
+      lastTradeAtMs: null,
       lastSyncedAtMs: null,
     };
   }
@@ -328,6 +336,7 @@ export class PostgresExchangePortfolioLedgerStore implements ExchangePortfolioLe
     accountId: string,
     venue: ExchangePortfolioVenue,
     limit: number,
+    underlying?: string,
   ): Promise<PersistedExchangeTrade[]> {
     const result = await this.getPool().query<TradeRow>(
       `SELECT trade_id, order_id, group_id, instrument_name, underlying, expiry::text,
@@ -335,9 +344,10 @@ export class PostgresExchangePortfolioLedgerStore implements ExchangePortfolioLe
               realized_pnl_usd, liquidity_role, traded_at, underlying_price_usd
        FROM exchange_portfolio_trades
        WHERE account_id = $1 AND venue = $2
-       ORDER BY traded_at DESC
+         AND ($4::text IS NULL OR underlying = $4)
+       ORDER BY traded_at DESC, trade_id DESC
        LIMIT $3`,
-      [accountId, venue, Math.max(1, Math.min(limit, 5_000))],
+      [accountId, venue, Math.max(1, Math.min(limit, 5_000)), underlying ?? null],
     );
     return result.rows.map((row) => ({
       tradeId: row.trade_id,
@@ -368,9 +378,12 @@ export class PostgresExchangePortfolioLedgerStore implements ExchangePortfolioLe
       trade_count: string;
       gross_buy_premium_usd: number;
       gross_sell_premium_usd: number;
-      known_fees_usd: number;
-      realized_pnl_usd: number;
+      known_fees_usd: number | null;
+      realized_pnl_usd: number | null;
+      fills_without_fee: string;
+      fills_without_realized_pnl: string;
       history_from: Date | null;
+      last_trade_at: Date | null;
       trades_synced_at: Date | null;
     }>(
       `SELECT
@@ -379,9 +392,12 @@ export class PostgresExchangePortfolioLedgerStore implements ExchangePortfolioLe
            AS gross_buy_premium_usd,
          COALESCE(SUM(t.price_usd * t.amount) FILTER (WHERE t.direction = 'sell'), 0)
            AS gross_sell_premium_usd,
-         COALESCE(SUM(t.fee_usd), 0) AS known_fees_usd,
-         COALESCE(SUM(t.realized_pnl_usd), 0) AS realized_pnl_usd,
+         SUM(t.fee_usd) AS known_fees_usd,
+         SUM(t.realized_pnl_usd) AS realized_pnl_usd,
+         (COUNT(t.trade_id) - COUNT(t.fee_usd))::text AS fills_without_fee,
+         (COUNT(t.trade_id) - COUNT(t.realized_pnl_usd))::text AS fills_without_realized_pnl,
          MIN(t.traded_at) AS history_from,
+         MAX(t.traded_at) AS last_trade_at,
          MAX(s.trades_synced_at) AS trades_synced_at
        FROM exchange_portfolio_sync s
        LEFT JOIN exchange_portfolio_trades t
@@ -395,9 +411,12 @@ export class PostgresExchangePortfolioLedgerStore implements ExchangePortfolioLe
       tradeCount: Number(row?.trade_count ?? 0),
       grossBuyPremiumUsd: Number(row?.gross_buy_premium_usd ?? 0),
       grossSellPremiumUsd: Number(row?.gross_sell_premium_usd ?? 0),
-      knownFeesUsd: Number(row?.known_fees_usd ?? 0),
-      realizedPnlUsd: Number(row?.realized_pnl_usd ?? 0),
+      knownFeesUsd: row?.known_fees_usd == null ? null : Number(row.known_fees_usd),
+      realizedPnlUsd: row?.realized_pnl_usd == null ? null : Number(row.realized_pnl_usd),
+      fillsWithoutFee: Number(row?.fills_without_fee ?? 0),
+      fillsWithoutRealizedPnl: Number(row?.fills_without_realized_pnl ?? 0),
       historyFromMs: row?.history_from?.getTime() ?? null,
+      lastTradeAtMs: row?.last_trade_at?.getTime() ?? null,
       lastSyncedAtMs: row?.trades_synced_at?.getTime() ?? null,
     };
   }

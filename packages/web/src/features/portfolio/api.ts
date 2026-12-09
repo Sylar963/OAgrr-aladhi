@@ -490,7 +490,7 @@ const PortfolioMetricsSchema: z.ZodType<PortfolioMetrics> = z.object({
     lifetimeGrossDebitUsd: z.number().nonnegative().nullable(),
     lifetimeGrossCreditUsd: z.number().nonnegative().nullable(),
     knownFeesUsd: z.number().nullable(),
-    realizedPnlUsd: z.number(),
+    realizedPnlUsd: z.number().nullable(),
     persistedTradeCount: z.number().int().nonnegative().nullable(),
     historyFromMs: z.number().int().nonnegative().nullable(),
     lastSyncedAtMs: z.number().int().nonnegative().nullable(),

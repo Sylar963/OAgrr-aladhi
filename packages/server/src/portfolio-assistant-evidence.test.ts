@@ -129,6 +129,12 @@ describe('selective context', () => {
     ['What changed since my last review?', 'comparison'],
     ['Compare a hedge and tell me the total delta', 'portfolio'],
     ['What about that one?', 'portfolio'],
+    [
+      'Audit my available trading history: report the recorded trade count, earliest recorded trade, last sync, number of fills included in this answer, and any missing coverage. Then analyze my fees and realized P&L, separating recent-fill figures from totals over recorded history.',
+      'accounting',
+    ],
+    ['Revisa mi historial y las comisiones de mis trades.', 'accounting'],
+    ['Compare my historical fills and recommend a hedge.', 'portfolio'],
     ['Which expiry has most theta and why did equity change?', 'portfolio'],
   ])('routes %s conservatively to %s', (question, intent) => {
     expect(selectAssistantContextPolicy(question).intent).toBe(intent);

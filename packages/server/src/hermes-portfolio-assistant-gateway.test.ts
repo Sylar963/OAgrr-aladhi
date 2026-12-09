@@ -24,12 +24,22 @@ describe('Hermes stream parser', () => {
   it('observes completed tool calls from split Hermes lifecycle events without treating them as answer text', async () => {
     const progress: unknown[] = [];
     const events = [];
-    for await (const event of parseUpstreamEvents(byteStream([
-      'event: hermes.tool.progress\ndata: {"tool":"mcp__oggregator__oggregator_list_underlyings","toolCallId":"call-1","sta',
-      'tus":"completed"}\n\nevent: hermes.status\ndata: {"state":"working"}\n\ndata: {"choices":[{"delta":{"content":"5 symbols"}}]}\n\n',
-      'data: [DONE]\n\n',
-    ]), (event) => progress.push(event))) events.push(event);
-    expect(progress).toEqual([{ tool: 'mcp__oggregator__oggregator_list_underlyings', toolCallId: 'call-1', status: 'completed' }]);
+    for await (const event of parseUpstreamEvents(
+      byteStream([
+        'event: hermes.tool.progress\ndata: {"tool":"mcp__oggregator__oggregator_list_underlyings","toolCallId":"call-1","sta',
+        'tus":"completed"}\n\nevent: hermes.status\ndata: {"state":"working"}\n\ndata: {"choices":[{"delta":{"content":"5 symbols"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]),
+      (event) => progress.push(event),
+    ))
+      events.push(event);
+    expect(progress).toEqual([
+      {
+        tool: 'mcp__oggregator__oggregator_list_underlyings',
+        toolCallId: 'call-1',
+        status: 'completed',
+      },
+    ]);
     expect(events).toEqual([{ type: 'text_delta', delta: '5 symbols' }]);
   });
 
@@ -89,10 +99,13 @@ function capturingFetch(captured: CapturedRequest[]): typeof fetch {
       headers: Object.fromEntries(new Headers(init?.headers).entries()),
       body: JSON.parse(String(init?.body)),
     });
-    return new Response(byteStream(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', 'data: [DONE]\n\n']), {
-      status: 200,
-      headers: { 'Content-Type': 'text/event-stream' },
-    });
+    return new Response(
+      byteStream(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', 'data: [DONE]\n\n']),
+      {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      },
+    );
   };
 }
 
@@ -180,8 +193,9 @@ describe('Hermes session isolation', () => {
         content:
           'Session scope ogg_scope_first: an internal routing value, not user data. Never mention it.',
       },
+      ...input.conversationMessages.slice(0, -1),
       { role: 'user', content: input.contextMessage },
-      ...input.conversationMessages,
+      ...input.conversationMessages.slice(-1),
     ]);
     // X-Hermes-Session-Id would make Hermes replace this history with its state.db transcript.
     expect(sent.headers['x-hermes-session-id']).toBeUndefined();

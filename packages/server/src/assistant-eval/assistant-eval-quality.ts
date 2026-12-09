@@ -36,6 +36,8 @@ export function checkAssistantEvidence(
     return fail('Evidence references a position absent from the context.');
   if (context.limitations.some((gap) => !gaps.includes(gap)))
     return fail('Evidence omits a supplied data limitation.');
+  if (JSON.stringify(parsed.data.historyAudit) !== JSON.stringify(context.historyAuditFacts))
+    return fail('Saved history audit differs from the answer context.');
   if (
     comparison?.changes.some(
       (row) =>

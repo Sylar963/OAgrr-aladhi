@@ -10,6 +10,20 @@ const messages = defineMessages(
     evidence: 'Evidence & assumptions',
     snapshot: 'Portfolio snapshot',
     scope: 'Context supplied',
+    history: 'Recorded trading history',
+    recorded: 'Recorded fills',
+    included: 'Fills in this answer',
+    firstFill: 'Earliest recorded fill',
+    lastFill: 'Latest recorded fill',
+    lastSync: 'Last persisted import',
+    lastCheck: 'Last successful venue check',
+    history_available: 'Recorded fills available; lifetime coverage is unverified.',
+    history_empty: 'The completed import contains no fills for this scope.',
+    history_not_synced: 'No completed import is recorded.',
+    history_disabled: 'Trade persistence is unavailable.',
+    history_testnet: 'Mainnet history is excluded for this testnet session.',
+    history_failed: 'Recorded history could not be read.',
+    history_unsupported: 'Fill history is not supported for this portfolio source.',
     positions: 'Positions in context',
     noPositions: 'No position-specific evidence.',
     mark: 'Mark',
@@ -60,6 +74,20 @@ const messages = defineMessages(
     evidence: 'Evidencia y supuestos',
     snapshot: 'Snapshot del portafolio',
     scope: 'Contexto proporcionado',
+    history: 'Historial de trading registrado',
+    recorded: 'Fills registrados',
+    included: 'Fills en esta respuesta',
+    firstFill: 'Primer fill registrado',
+    lastFill: 'Último fill registrado',
+    lastSync: 'Última importación guardada',
+    lastCheck: 'Última consulta exitosa al exchange',
+    history_available: 'Hay fills registrados; la cobertura desde el inicio no está verificada.',
+    history_empty: 'La importación completada no contiene fills para este contexto.',
+    history_not_synced: 'No hay una importación completada registrada.',
+    history_disabled: 'La persistencia de trades no está disponible.',
+    history_testnet: 'El historial de mainnet se excluye de esta sesión de testnet.',
+    history_failed: 'No se pudo leer el historial registrado.',
+    history_unsupported: 'Esta fuente de portafolio no admite historial de fills.',
     positions: 'Posiciones en contexto',
     noPositions: 'Sin evidencia específica de posiciones.',
     mark: 'Mark',
@@ -148,6 +176,28 @@ export function PortfolioAssistantEvidence({
             <p>
               {t('scope')}: {evidence.contextSections.map((section) => t(section)).join(', ')}
             </p>
+            {evidence.historyAudit && (
+              <>
+                <strong>{t('history')}</strong>
+                <p>{t(`history_${evidence.historyAudit.status}`)}</p>
+                <p>
+                  {t('recorded')}: {number(evidence.historyAudit.recordedFillCount)} ·{' '}
+                  {t('included')}: {number(evidence.historyAudit.includedFillCount)}
+                </p>
+                {(
+                  [
+                    ['firstFill', evidence.historyAudit.firstFillAt],
+                    ['lastFill', evidence.historyAudit.lastFillAt],
+                    ['lastSync', evidence.historyAudit.lastSyncedAt],
+                    ['lastCheck', evidence.historyAudit.lastCheckedAt],
+                  ] as const
+                ).map(([label, value]) => (
+                  <p key={label}>
+                    {t(label)}: {value == null ? t('unknown') : date(Date.parse(value))}
+                  </p>
+                ))}
+              </>
+            )}
             <strong>{t('positions')}</strong>
             {legs.length === 0 ? (
               <p>{t('noPositions')}</p>

@@ -16,6 +16,16 @@ export function selectAssistantContextPolicy(question?: string): AssistantContex
   const full = { intent: 'portfolio', market: true, history: true, scenarios: true } as const;
   if (!text.trim()) return full;
   if (
+    /\b(history|historical|audit|recorded|fills?|realized|realised|historial|historico|auditoria)\b/.test(
+      text,
+    ) &&
+    !/\b(hedge|recommend|scenario|risk|outlook|iv|volatility|cobertura|escenario|riesgo|volatilidad)\b/.test(
+      text,
+    )
+  ) {
+    return { intent: 'accounting', market: false, history: true, scenarios: false };
+  }
+  if (
     /last review|previous review|since (?:my |the )?last|ultima revision|revision anterior/.test(
       text,
     )
@@ -71,6 +81,7 @@ export function shapeAssistantContext(
     marketFacts: policy.market ? context.marketFacts : { underlyings: [], unavailable: [] },
     bookVsMarketFacts: policy.market ? context.bookVsMarketFacts : null,
     tradeHistoryFacts: policy.history ? context.tradeHistoryFacts : null,
+    historyAuditFacts: policy.history ? context.historyAuditFacts : undefined,
     accountEquityFacts: policy.history ? context.accountEquityFacts : null,
     horizonScenarios: policy.scenarios ? context.horizonScenarios : null,
     shockFacts: policy.scenarios ? context.shockFacts : null,

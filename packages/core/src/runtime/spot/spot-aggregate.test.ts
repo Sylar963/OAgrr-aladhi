@@ -225,6 +225,87 @@ describe('AggregatedSpotRuntime', () => {
   });
 
   describe('history loading', () => {
+    it('backfills an idle gap even when live bars have advanced the newest timestamp', async () => {
+      const { runtime, transports } = buildRuntime((url) => {
+        const parsed = new URL(url);
+        const start = Number(parsed.searchParams.get('startTime') ?? parsed.searchParams.get('start') ?? parsed.searchParams.get('start_timestamp'));
+        const end = Number(parsed.searchParams.get('endTime') ?? parsed.searchParams.get('end') ?? parsed.searchParams.get('end_timestamp'));
+        const rows: Row[] = [];
+        for (let ts = Math.ceil(start / MINUTE) * MINUTE; ts <= end; ts += MINUTE) {
+          rows.push([ts, isUsdtRate(url) ? 1 : 100, 1]);
+        }
+        return rows;
+      });
+      runtime.subscribe('BTC', 60, vi.fn());
+      await settle();
+      await candles(runtime, 10);
+
+      vi.setSystemTime(NOW + 60 * MINUTE);
+      transports.get('binance')!.emit([
+        { kind: 'bar', symbol: 'BTCUSDT', resolutionSec: 60, bar: { timestamp: BUCKET + 60 * MINUTE, open: 100, high: 100, low: 100, close: 100, volume: 1 } },
+      ]);
+      transports.get('bybit')!.emit([
+        { kind: 'bar', symbol: 'BTCUSDT', resolutionSec: 60, bar: { timestamp: BUCKET + 60 * MINUTE, open: 100, high: 100, low: 100, close: 100, volume: 1 } },
+      ]);
+      transports.get('deribit')!.emit([
+        { kind: 'tick', symbol: 'BTC_USDC', timestamp: BUCKET + 60 * MINUTE, price: 100, size: 0 },
+      ]);
+
+      const result = await candles(runtime, 70);
+      expect(result.candles).toHaveLength(71);
+      expect(result.candles.every((bar, i) => i === 0 || bar.timestamp - result.candles[i - 1]!.timestamp === MINUTE)).toBe(true);
+      runtime.dispose();
+    });
+
+    it('releases stalled history loads and venue slots so later reads can recover', async () => {
+      let stalled = true;
+      const healthyFetch = fakeFetch((url) => [[BUCKET, isUsdtRate(url) ? 1 : 100, 1]]);
+      const runtime = new AggregatedSpotRuntime({
+        fetchImpl: async (...args) => stalled ? new Promise<Response>(() => {}) : healthyFetch(...args),
+        createTransport: (_venue, onEvents) => new FakeTransport(onEvents),
+      });
+
+      const first = runtime.getCandles('BTC', 60, 2);
+      await settle();
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect((await first).candles).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      stalled = false;
+      await vi.advanceTimersByTimeAsync(30_000);
+      const retry = runtime.getCandles('BTC', 60, 2);
+      await settle();
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect((await retry).candles).toHaveLength(1);
+      runtime.dispose();
+    });
+
+    it('retries the entire missing tail after a newer history page succeeded and an older one failed', async () => {
+      let tailPages = 0;
+      const { runtime } = buildRuntime((url) => {
+        if (isBybit(url) || isDeribit(url)) return [];
+        if (isBinance(url) && Date.now() > NOW && ++tailPages === 2) return new Error('429');
+        const parsed = new URL(url);
+        const start = Number(parsed.searchParams.get('startTime'));
+        const end = Number(parsed.searchParams.get('endTime'));
+        const rows: Row[] = [];
+        for (let ts = Math.ceil(start / MINUTE) * MINUTE; ts <= end; ts += MINUTE) {
+          rows.push([ts, isUsdtRate(url) ? 1 : 100, 1]);
+        }
+        return rows;
+      });
+      await candles(runtime, 10);
+      vi.setSystemTime(NOW + 1500 * MINUTE);
+      const partial = await candles(runtime, 1510);
+      expect(partial.candles.length).toBeLessThan(1511);
+
+      vi.setSystemTime(Date.now() + 31_000);
+      const result = await candles(runtime, 1510);
+      expect(result.candles).toHaveLength(1511);
+      expect(result.candles.every((bar, i) => i === 0 || bar.timestamp - result.candles[i - 1]!.timestamp === MINUTE)).toBe(true);
+      runtime.dispose();
+    });
+
     it('does not refetch inside the cache window', async () => {
       const { runtime, fetchImpl } = buildRuntime(() => [[BUCKET, 100, 1]]);
       await candles(runtime);

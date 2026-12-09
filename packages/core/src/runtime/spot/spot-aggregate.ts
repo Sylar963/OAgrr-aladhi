@@ -117,6 +117,7 @@ export function mergeFormingBar(existing: VenueBar, rest: VenueBar): VenueBar {
 const log = feedLogger('spot-aggregate');
 
 const HISTORY_DEADLINE_MS = 2_500;
+const HISTORY_PAGE_TIMEOUT_MS = 15_000;
 const FAILED_RETRY_MS = 30_000;
 const VENUE_CONCURRENCY = 2;
 const FLUSH_INTERVAL_MS = 250;
@@ -153,8 +154,9 @@ interface SpotSeries {
   leg: SpotLeg;
   sourceRes: SpotCandleResolutionSec;
   bars: Map<number, VenueBar>;
-  newestTs: number | null;
   coveredFrom: number | null;
+  /** Only a fully loaded REST tail advances this boundary; live bars can jump across gaps. */
+  coveredTo: number | null;
   tailRefreshedAt: number;
   retryAt: number;
   lastReadAt: number;
@@ -428,8 +430,8 @@ export class AggregatedSpotRuntime {
         leg,
         sourceRes,
         bars: new Map(),
-        newestTs: null,
         coveredFrom: null,
+        coveredTo: null,
         tailRefreshedAt: 0,
         retryAt: 0,
         lastReadAt: 0,
@@ -479,7 +481,7 @@ export class AggregatedSpotRuntime {
     const ranges: HistoryRange[] = [];
     if (now - series.tailRefreshedAt >= spotCandleCacheTtlMs(resolutionSec)) {
       const overlap = series.sourceRes * 1000 * 2;
-      const start = Math.max(series.coveredFrom, (series.newestTs ?? series.coveredFrom) - overlap);
+      const start = Math.max(series.coveredFrom, (series.coveredTo ?? series.coveredFrom) - overlap);
       ranges.push({ start, end: now, tail: true });
     }
     if (startMs < series.coveredFrom) {
@@ -511,7 +513,10 @@ export class AggregatedSpotRuntime {
         if (series.coveredFrom == null || pageStart < series.coveredFrom) {
           series.coveredFrom = pageStart;
         }
-        if (range.tail) series.tailRefreshedAt = refreshedAt;
+      }
+      if (range.tail) {
+        series.coveredTo = range.end;
+        series.tailRefreshedAt = refreshedAt;
       }
     }
   }
@@ -525,13 +530,8 @@ export class AggregatedSpotRuntime {
       // Deribit's klines repeat the last trade through empty buckets: that price is stale.
       if (!(bar.volume > 0) || !(bar.close > 0)) continue;
       const existing = series.bars.get(bar.timestamp);
-      this.setBar(series, existing && bar.timestamp >= openFrom ? mergeFormingBar(existing, bar) : bar);
+      series.bars.set(bar.timestamp, existing && bar.timestamp >= openFrom ? mergeFormingBar(existing, bar) : bar);
     }
-  }
-
-  private setBar(series: SpotSeries, bar: VenueBar): void {
-    series.bars.set(bar.timestamp, bar);
-    if (series.newestTs == null || bar.timestamp > series.newestTs) series.newestTs = bar.timestamp;
   }
 
   private async withVenueSlot<T>(venue: SpotVenue, run: () => Promise<T>): Promise<T> {
@@ -544,9 +544,18 @@ export class AggregatedSpotRuntime {
       await new Promise<void>((resolve) => slots.waiting.push(resolve));
     }
     slots.active += 1;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await run();
+      // Bound the whole page, including body parsing, even if a transport ignores its abort signal.
+      return await Promise.race([
+        run(),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('Spot history page timed out')), HISTORY_PAGE_TIMEOUT_MS);
+          timer.unref();
+        }),
+      ]);
     } finally {
+      clearTimeout(timer);
       slots.active -= 1;
       slots.waiting.shift()?.();
     }
@@ -719,7 +728,7 @@ export class AggregatedSpotRuntime {
   private applyBar(venue: SpotVenue, event: Extract<SpotStreamEvent, { kind: 'bar' }>): void {
     const series = this.series.get(`${venue}|${event.symbol}|${event.resolutionSec}`);
     // The same stale-price rule as history: a bucket's first frame can repeat the last price with no trades.
-    if (series && event.bar.volume > 0) this.setBar(series, event.bar);
+    if (series && event.bar.volume > 0) series.bars.set(event.bar.timestamp, event.bar);
   }
 
   private applyTickEvent(venue: SpotVenue, event: Extract<SpotStreamEvent, { kind: 'tick' }>): void {
@@ -730,7 +739,7 @@ export class AggregatedSpotRuntime {
       if (!series) continue;
       const resMs = sourceRes * 1000;
       const bucket = Math.floor(event.timestamp / resMs) * resMs;
-      this.setBar(series, applyTick(series.bars.get(bucket), bucket, event.price, event.size));
+      series.bars.set(bucket, applyTick(series.bars.get(bucket), bucket, event.price, event.size));
     }
   }
 

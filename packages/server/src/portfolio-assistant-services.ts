@@ -133,6 +133,8 @@ const contextBuilder = new PortfolioAssistantContextBuilder(
   (accountId, source) =>
     source === 'paradex' ? paradexPositionStore.ledgerAccountId(accountId) : accountId,
   (accountId) => paradexPositionStore.fetchAccountSummary(accountId),
+  (accountId, source) =>
+    source === 'paradex' ? paradexPositionStore.lastHistoryCheckAt(accountId) : null,
 );
 const promptBuilder = new PortfolioAssistantPromptBuilder();
 const usageLimiter = new PortfolioAssistantUsageLimiter(store, configuration);

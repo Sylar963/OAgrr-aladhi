@@ -190,6 +190,8 @@ export interface PaperTradingStore {
     status: 'open' | 'closed' | 'all',
     limit: number,
   ): Promise<PaperTradeRow[]>;
+  /** Every open trade across accounts, newest first; used once at boot by background readers. */
+  listOpenTrades(limit: number): Promise<PaperTradeRow[]>;
   insertTradeOrder(row: PaperTradeOrderRow): Promise<void>;
   listTradeOrders(tradeId: string): Promise<PaperTradeOrderRow[]>;
   upsertTradePosition(row: PaperTradePositionRow): Promise<void>;
@@ -259,6 +261,9 @@ export class NoopPaperTradingStore implements PaperTradingStore {
     return null;
   }
   async listTrades(): Promise<PaperTradeRow[]> {
+    return [];
+  }
+  async listOpenTrades(): Promise<PaperTradeRow[]> {
     return [];
   }
   async insertTradeOrder(): Promise<void> {}
@@ -717,6 +722,14 @@ export class PostgresPaperTradingStore implements PaperTradingStore {
        ORDER BY opened_at DESC
        LIMIT $3`,
       [accountId, status, limit],
+    );
+    return res.rows.map(mapTradeRow);
+  }
+
+  async listOpenTrades(limit: number): Promise<PaperTradeRow[]> {
+    const res = await this.pool.query<TradeRowDb>(
+      `SELECT * FROM paper_trades WHERE status = 'open' ORDER BY opened_at DESC LIMIT $1`,
+      [limit],
     );
     return res.rows.map(mapTradeRow);
   }

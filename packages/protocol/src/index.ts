@@ -707,3 +707,8 @@ export { botDataJsonSchemas } from './bot-contracts.js';
 export { VenueHealthContextSchema, VenueHealthDetailsSchema, type VenueHealthContext, type VenueHealthDetails } from './ws.js';
 export * from './bot-depth.js';
 export * from './news-macro.js';
+export {
+  PAPER_TRADE_FOLLOW_SAMPLE_MS,
+  PaperTradeFollowSchema,
+  type PaperTradeFollowDto,
+} from './paper-follow.js';

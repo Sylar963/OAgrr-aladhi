@@ -14,6 +14,7 @@ vi.mock('./hooks/queries', () => ({
   useAddTradeNote: () => ({ mutate: vi.fn(), isPending: false }),
   useCloseTrade: () => ({ mutate: vi.fn(), isPending: false }),
   useReduceTrade: () => ({ mutate: vi.fn(), isPending: false }),
+  useTradeFollow: () => ({ data: undefined, isPending: true, isError: false }),
 }));
 
 import PaperTraderPanel from './PaperTraderPanel';

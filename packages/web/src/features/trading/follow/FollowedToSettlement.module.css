@@ -1,0 +1,153 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.title {
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.subtitle,
+.empty,
+.footer {
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.chart {
+  display: block;
+  max-width: 100%;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.grid {
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+}
+
+.axisLabel {
+  fill: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.band {
+  fill: var(--color-warning);
+  opacity: 0.1;
+}
+
+.strike {
+  stroke: var(--color-warning);
+  stroke-dasharray: 5 4;
+  opacity: 0.8;
+}
+
+.strikeLabel {
+  fill: var(--color-warning);
+  font-size: 11px;
+}
+
+.expiry {
+  stroke: var(--text-dim);
+  stroke-dasharray: 2 4;
+}
+
+.underlying {
+  fill: none;
+  stroke: var(--text-secondary);
+  stroke-width: 1.4;
+}
+
+.settleDot {
+  fill: var(--color-loss);
+}
+
+.settleLabel {
+  fill: var(--color-loss);
+  font-size: 12px;
+}
+
+.zero {
+  stroke: var(--text-dim);
+  opacity: 0.6;
+}
+
+.premium {
+  stroke: var(--text-secondary);
+  stroke-dasharray: 5 4;
+}
+
+.drawdown {
+  fill: var(--color-loss);
+  opacity: 0.22;
+}
+
+.pnlLine {
+  fill: none;
+  stroke: var(--color-warning);
+  stroke-width: 1.8;
+}
+
+.closeLine {
+  fill: none;
+  stroke: var(--text-dim);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 3;
+}
+
+.worstDot {
+  fill: var(--color-loss);
+}
+
+.worstLabel {
+  fill: var(--color-loss);
+  font-size: 12px;
+}
+
+.endDot {
+  fill: var(--color-warning);
+}
+
+.endLabel {
+  fill: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.legend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.legendMark,
+.legendClose {
+  display: inline-block;
+  width: 16px;
+  height: 0;
+  border-top: 2px solid var(--color-warning);
+}
+
+.legendClose {
+  margin-left: var(--space-2);
+  border-top: 2px dashed var(--text-dim);
+}

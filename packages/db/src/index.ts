@@ -253,3 +253,13 @@ export {
 export { FlowOiStore } from './flow-oi-store.js';
 export { FlowOiWorkerStore } from './flow-oi-worker-store.js';
 export { readOiWindow } from './oi-window.js';
+export type {
+  PaperTradeMarkLeg,
+  PaperTradeMarkStore,
+  PersistedPaperTradeMark,
+} from './paper-trade-mark-store.js';
+export { NoopPaperTradeMarkStore, PostgresPaperTradeMarkStore } from './paper-trade-mark-store.js';
+export {
+  DeferredPaperTradeMarkStore,
+  type DeferredPaperTradeMarkOptions,
+} from './deferred-paper-trade-mark-store.js';

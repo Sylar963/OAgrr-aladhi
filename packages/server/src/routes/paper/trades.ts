@@ -4,6 +4,8 @@ import {
   ReducePaperTradeRequestSchema,
 } from '@oggregator/protocol';
 import type { FastifyInstance } from 'fastify';
+import { buildPaperTradeFollow } from '../../paper-trade-follow.js';
+import { paperTradeMarkStore } from '../../paper-trade-follow-services.js';
 import { paperTradingStore } from '../../trading-services.js';
 import { paperWritesAllowed, sendPaperWritesHalted } from '../../paper-write-gate.js';
 import { paperActor, sendPaperCommandError } from './command-errors.js';
@@ -58,6 +60,35 @@ export async function paperTradesRoute(app: FastifyInstance) {
       }
       throw err;
     }
+  });
+
+  app.get<{
+    Params: { tradeId: string };
+  }>('/paper/trades/:tradeId/followed', async (req, reply) => {
+    if (!paperTradingStore.enabled) {
+      return reply.status(503).send(persistenceUnavailable());
+    }
+    const accountId = await resolveScope(req, reply);
+    if (accountId === null) return reply;
+    let detail;
+    try {
+      detail = await getTradeDetailOrThrow(req.params.tradeId, accountId);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'Trade not found') {
+        return reply.status(404).send({ error: 'not_found', message: err.message });
+      }
+      throw err;
+    }
+    const marks = await paperTradeMarkStore.loadForTrade(detail.id);
+    const lastExpiry = detail.fills.map((fill) => fill.expiry).sort().at(-1);
+    const stored = lastExpiry
+      ? await paperTradingStore.getSettlementPrice(detail.underlying, lastExpiry)
+      : null;
+    return buildPaperTradeFollow(
+      detail,
+      marks,
+      stored ? { priceUsd: stored.priceUsd, source: stored.source } : null,
+    );
   });
 
   app.get('/paper/overview', async (req, reply) => {

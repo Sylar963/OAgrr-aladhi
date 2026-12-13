@@ -33,7 +33,9 @@ const ThreadListQuerySchema = z.object({
 const MessageListQuerySchema = z.object({
   cursor: z
     .string()
-    .regex(/^[0-9]+$/)
+    .max(53)
+    .regex(/^[0-9]{1,16}(?::[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})?$/i)
+    .refine((value) => Number(value.split(':')[0]) <= 8_640_000_000_000_000)
     .optional(),
 });
 

@@ -18,6 +18,7 @@ import type {
 } from '@oggregator/db';
 import type {
   PortfolioAssistantIntent,
+  AssistantPositionFocus,
   PortfolioAssistantHistoryAudit,
   PortfolioAssistantProgress,
   PortfolioAssistantComparison,
@@ -217,6 +218,7 @@ export interface PortfolioAssistantAccountLedgerReader {
 export interface PortfolioAssistantContext {
   reviewComparison?: PortfolioAssistantComparison | null;
   network?: 'mainnet' | 'testnet' | null;
+  focusedLegId?: string;
   markTimestamps?: Record<string, number>;
   contextSelection?: { intent: PortfolioAssistantIntent; omittedSections: string[] };
   headline: PortfolioAssistantHeadline;
@@ -269,6 +271,8 @@ export interface BuildPortfolioAssistantContextInput {
   forwardDays: number;
   userMemoryFacts?: PortfolioAssistantUserMemoryFacts | null;
   question?: string;
+  positionFocus?: AssistantPositionFocus | undefined;
+  previousIntent?: PortfolioAssistantIntent;
   onProgress?: (stage: PortfolioAssistantProgress) => void;
 }
 
@@ -747,6 +751,7 @@ export function compactPortfolioAssistantContext(
 }
 
 export interface AssemblePortfolioAssistantContextInput {
+  positionFocus?: AssistantPositionFocus | undefined;
   policy?: AssistantContextPolicy;
   source: PortfolioSource;
   underlying: string | null;
@@ -799,6 +804,25 @@ export function assemblePortfolioAssistantContext(
 ): PortfolioAssistantContext {
   const { positions, metrics } = input.computation;
   const riskFacts = buildPortfolioAssistantRiskFacts(positions, metrics);
+  const focus = input.positionFocus;
+  if (
+    focus &&
+    !riskFacts.positions.some(
+      (leg) =>
+        leg.legId === focus.legId &&
+        leg.underlying === focus.underlying &&
+        leg.expiry === focus.expiry &&
+        leg.strike === focus.strike &&
+        leg.optionRight === focus.optionRight,
+    )
+  ) {
+    throw new PortfolioAssistantServiceError(
+      'portfolio_stale',
+      'Selected position changed. Refresh your portfolio.',
+      409,
+      true,
+    );
+  }
   const ageMs = Math.max(0, input.nowMs - metrics.generatedAt);
   const partial = riskFacts.limitations.length > 0;
   const limitations = [...riskFacts.limitations];
@@ -885,8 +909,13 @@ export function assemblePortfolioAssistantContext(
             ? 'Some calculations have explicit exclusions or unavailable inputs.'
             : null,
     },
+    ...(focus ? { focusedLegId: focus.legId } : {}),
     positions: [...riskFacts.positions]
-      .sort((a, b) => a.legId.localeCompare(b.legId))
+      .sort(
+        (a, b) =>
+          Number(b.legId === focus?.legId) - Number(a.legId === focus?.legId) ||
+          a.legId.localeCompare(b.legId),
+      )
       .slice(0, 100),
     totals,
     expiryFacts: metrics.byExpiry.slice(0, 40),
@@ -1222,7 +1251,7 @@ export class PortfolioAssistantContextBuilder {
   async buildPortfolioAssistantContext(
     input: BuildPortfolioAssistantContextInput,
   ): Promise<PortfolioAssistantContext> {
-    const policy = selectAssistantContextPolicy(input.question);
+    const policy = selectAssistantContextPolicy(input.question, input.previousIntent);
     input.onProgress?.('loading_portfolio');
     const underlying = input.underlying ?? undefined;
     await bootstrapPortfolioForAccount(input.accountId, input.source, underlying);
@@ -1260,6 +1289,7 @@ export class PortfolioAssistantContextBuilder {
         : { underlyings: [], unavailable: [] },
     ]);
     const context = assemblePortfolioAssistantContext({
+      positionFocus: input.positionFocus,
       policy,
       source: input.source,
       underlying: input.underlying,

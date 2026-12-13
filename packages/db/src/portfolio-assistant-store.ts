@@ -392,13 +392,17 @@ export class PostgresPortfolioAssistantStore implements PortfolioAssistantStore 
   async listPortfolioAssistantMessages(
     input: ListPortfolioAssistantMessagesInput,
   ): Promise<PortfolioAssistantMessageRow[]> {
-    const cursor = input.cursor ? new Date(Number(input.cursor)) : null;
+    const [timestamp, messageId] = input.cursor?.split(':') ?? [];
+    const cursor = timestamp ? new Date(Number(timestamp)) : null;
+    const before = messageId
+      ? 'AND (m.created_at, m.id) < ($3::timestamptz, $5::uuid)'
+      : 'AND ($3::timestamptz IS NULL OR m.created_at < $3)';
     const result = await this.pool.query<MessageDb>(
       `SELECT m.${MESSAGE_COLUMNS.replaceAll(', ', ', m.')} FROM portfolio_assistant_messages m
        JOIN portfolio_assistant_threads t ON t.id = m.thread_id
-       WHERE t.user_id = $1 AND t.id = $2 AND ($3::timestamptz IS NULL OR m.created_at < $3)
+       WHERE t.user_id = $1 AND t.id = $2 ${before}
        ORDER BY m.created_at DESC, m.id DESC LIMIT $4`,
-      [input.userId, input.threadId, cursor, input.limit],
+      [input.userId, input.threadId, cursor, input.limit, ...(messageId ? [messageId] : [])],
     );
     return result.rows.reverse().map(mapMessage);
   }

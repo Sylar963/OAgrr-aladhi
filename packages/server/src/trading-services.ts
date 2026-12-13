@@ -40,8 +40,12 @@ export const usersStore: UsersStore = process.env['DATABASE_URL']
 export const venueCredentialsStore = process.env['DATABASE_URL']
   ? PostgresVenueCredentialsStore.fromConnectionString(process.env['DATABASE_URL'])
   : new NoopVenueCredentialsStore();
+const dailyMode = process.env['OGG_EXCHANGE_TRADE_DAILY'];
 export const exchangePortfolioLedgerStore = process.env['DATABASE_URL']
-  ? PostgresExchangePortfolioLedgerStore.fromConnectionString(process.env['DATABASE_URL'])
+  ? PostgresExchangePortfolioLedgerStore.fromConnectionString(
+      process.env['DATABASE_URL'],
+      dailyMode === 'read' || dailyMode === 'write' ? dailyMode : 'off',
+    )
   : new NoopExchangePortfolioLedgerStore();
 
 

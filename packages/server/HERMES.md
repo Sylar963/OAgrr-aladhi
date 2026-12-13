@@ -4,6 +4,8 @@ Oggregator sends authenticated portfolio context with each chat question. Hermes
 `portfolio-chat` profile executes public market tools and scoped margin previews through the separate loopback
 MCP listener. The Oggregator chat gateway itself does not execute model tool calls.
 
+See the [Hermes execution plan](./HERMES_EXECUTION_PLAN.md) for proposed context, database and evaluation improvements.
+
 ## Connection
 
 1. Set `OGG_ASSISTANT_MCP_TOKEN` to a random secret of at least 32 characters in
@@ -45,6 +47,10 @@ on loopback; a remote or containerized Hermes needs a private network arrangemen
 
 | Tool suffix | Data |
 | --- | --- |
+| get_platform_capabilities | Registered tools, parameters and listed underlyings. Null listings indicate an unavailable source |
+| compare_venues | Per-venue spread, sizes, quote age and available fee estimates for one strike and side |
+| get_flow_summary | Overlapping 5, 15 and 60 minute windows over up to 50 recent prints, with missing USD amounts identified |
+| get_market_snapshot | Parallel spot, DVOL, volatility context and up to eight surface rows with missing sections and retrieval times |
 | list_underlyings / list_expiries | Listed symbols and actual expiries |
 | market_overview | Spot, DVOL and volatility context |
 | option_chain | Cross-venue strikes, quotes, Greeks, OI and volume |
@@ -523,3 +529,50 @@ then evaluated with that repair, book-wide with fees, and each candidate lists `
 book-wide worst loss (`rankedBy: "book_reward_to_risk"`), gaining packages first. When nothing
 fits, `repairOnly` is the chosen repair alone with its own `fits`/`shortfallUsd`, and
 `nearestInfeasible` the closest packages with their exact shortfall.
+
+## Position focus
+
+In Portfolio, choose a held instrument in **Focus** above the question field. Ask about “this position” or “esta posición”. The server checks its identifier and instrument against the active portfolio and retrieves the current size and marks. Review the saved selection under **Evidence & assumptions**. Choose **Entire portfolio** to clear the focus. Switching threads or accounts clears the selection.
+
+## Request timings and exchange history
+
+The completion log includes `requestElapsedMs` and `stageMs`. Preparation covers access checks through the start of the gateway request. History and memory overlap. Gateway first token excludes preparation. Checkpoint time accumulates across writes. Avoid adding overlapping spans. The original duration and first-token fields retain their existing start point.
+
+The ledger store batches up to 250 fills per query. Duplicate trade IDs split the batch to preserve sequential correction semantics. The optional daily summary applies to every consumer of this exchange ledger store. Paper and simulated trades use separate stores.
+
+| OGG_EXCHANGE_TRADE_DAILY | Behavior |
+|---|---|
+| unset or off | Query raw fills. After migration, triggers still record affected UTC days |
+| write | Refresh up to 14 dirty days per account and venue during a successful sync. Keep reads on raw fills |
+| read | Refresh on sync and read daily totals. Use raw fills for uninitialized or dirty scopes |
+
+1. Back up the database and rehearse migration 0046 on a staging copy. Check bulk import cost, sync latency, statement timeouts and lock waits. The migration adds change tracking even if summary reads remain disabled.
+2. Start in `write` mode after migration. The first refresh discovers all existing UTC dates for that account and venue. Subsequent refreshes consume persistent dirty markers. For long histories, call the following parameterized query in separate committed batches using a maintenance client. Allow the same account's sync to finish between batches.
+
+```sql
+SELECT exchange_refresh_trade_days($1, $2, 14);
+```
+
+3. Check `exchange_portfolio_sync.daily_initialized` and the absence of matching `exchange_trade_dirty_days` rows. A zero return alone can mean locked days were skipped. Compare raw and daily results on a stable ledger, for all assets and each asset. Check counts, coverage, timestamps, nulls, fee and realized values and both premium totals. Summation order can change floating-point rounding.
+4. Enable `read` on a canary after reconciliation. Monitor raw fallback frequency, sync time, summary latency and write cost. Switch to `write` immediately on any mismatch. Stop all summary consumers or switch them to `off` before applying the matching rollback and reverting the migration ledger entry in the same transaction. Rollback removes the derived tables, triggers and functions while preserving fills.
+
+### Reproduce the local benchmark
+
+Use a disposable local PostgreSQL database with database creation privileges in `TEST_DATABASE_URL`. Each command creates and drops its own isolated database. The default run compares the original indexes and a candidate asset index. The daily run checks raw and derived accounting for a million synthetic rows. The write run compares bulk inserts before and after the migration.
+
+```bash
+pnpm --filter @oggregator/db build
+node packages/db/scripts/benchmark-hermes.mjs
+node packages/db/scripts/benchmark-hermes.mjs --daily
+node packages/db/scripts/benchmark-hermes.mjs --writes
+node packages/db/scripts/benchmark-hermes.mjs --sync
+```
+
+Local PostgreSQL 16 results from 2026-12-13, in milliseconds. Each read case used 100 samples after one warm-up, a pool of ten and a dataset spanning three UTC days. One in eleven fills belongs to a second account. These timings exclude model inference and production network latency.
+
+| All-asset summary | Raw p50 | Raw p95 | Daily p50 | Daily p95 |
+|---|---:|---:|---:|---:|
+| One reader | 485.21 | 584.21 | 1.38 | 2.27 |
+| Ten concurrent readers | 870.72 | 1004.79 | 2.50 | 38.31 |
+
+The initial backfill took 1.55 seconds. The extra asset index increased million-row insertion from 21.2 to 29.6 seconds and was omitted. Across four separate 100k-row bulk imports, statement-level tracking took 1.91–2.08 seconds against 1.71–1.85 seconds before migration. Including the first summary refresh took 2.17–2.30 seconds. This benchmark uses a single bulk SQL insert. The separate `--sync` run used the actual store to import and replay 10,000 synthetic trades on each of four accounts. Median import time was 927 ms with batched writes before migration and 964 ms with tracking and refresh. Replays took 888 ms and 885 ms respectively. All raw and derived summaries matched. These small local samples do not predict production throughput.

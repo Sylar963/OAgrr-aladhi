@@ -186,6 +186,18 @@ describe('PortfolioAssistantConversationService tool telemetry', () => {
       ([, msg]) => msg === 'portfolio assistant model run completed',
     );
     const fields = completion?.[0] as Record<string, unknown>;
+    expect(fields['stageMs']).toMatchObject({
+      entitlement: expect.any(Number),
+      allowance: expect.any(Number),
+      ownership: expect.any(Number),
+      memory: expect.any(Number),
+      history: expect.any(Number),
+      context: expect.any(Number),
+      promptAndPrefetch: expect.any(Number),
+      exchange: expect.any(Number),
+      preparation: expect.any(Number),
+      gatewayFirstToken: expect.any(Number),
+    });
     expect(fields['toolCalls']).toEqual({
       total: 3,
       byTool: { test_structure: 2, test_market: 1 },
@@ -248,18 +260,21 @@ describe('PortfolioAssistantConversationService user memory', () => {
     const memory = {
       loadUserMemoryFacts: vi.fn(async (userId: string) => memories[userId] ?? null),
     };
+    const entitlement = vi.fn(async () => undefined);
+
+    const ownership = vi.fn(async (userId: string) => ({
+      id: 'thread-1',
+      accountId: userId === 'user-2' ? 'acct-2' : USER.accountId,
+      source: 'thalex',
+      underlying: 'BTC',
+      title: 'BTC portfolio',
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+    }));
     const contextInputs: unknown[] = [];
     const service = new PortfolioAssistantConversationService(
       {
-        findOwnedPortfolioAssistantThread: async (userId: string) => ({
-          id: 'thread-1',
-          accountId: userId === 'user-2' ? 'acct-2' : USER.accountId,
-          source: 'thalex',
-          underlying: 'BTC',
-          title: 'BTC portfolio',
-          createdAt: new Date(0),
-          updatedAt: new Date(0),
-        }),
+        findOwnedPortfolioAssistantThread: ownership,
         listPortfolioAssistantMessages: async () => [],
         beginPortfolioAssistantExchange: async () => ({
           userMessage: messageRow('user-message'),
@@ -271,7 +286,7 @@ describe('PortfolioAssistantConversationService user memory', () => {
       } as unknown as PortfolioAssistantStore,
       { maxContextCharacters: 100_000, model: 'portfolio-chat' } as PortfolioAssistantConfiguration,
       {
-        requirePortfolioAssistantEntitlement: async () => undefined,
+        requirePortfolioAssistantEntitlement: entitlement,
       } as unknown as PortfolioAssistantAccessService,
       {
         buildPortfolioAssistantContext: async (input: unknown) => {
@@ -312,6 +327,11 @@ describe('PortfolioAssistantConversationService user memory', () => {
     await ask(USER);
     await ask({ ...USER, id: 'user-2', accountId: 'acct-2' });
 
+    expect(entitlement).toHaveBeenCalledTimes(2);
+    expect(ownership).toHaveBeenCalledTimes(2);
+    await service.loadPortfolioAssistantMessages(USER.id, 'thread-1');
+    expect(entitlement).toHaveBeenCalledTimes(3);
+    expect(ownership).toHaveBeenCalledTimes(3);
     expect(memory.loadUserMemoryFacts.mock.calls).toEqual([['user-1'], ['user-2']]);
     expect(contextInputs[0]).toMatchObject({ userMemoryFacts: memories['user-1'] });
     expect(contextInputs[1]).toMatchObject({ userMemoryFacts: memories['user-2'] });

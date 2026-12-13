@@ -1,6 +1,7 @@
 import { useAccountSession } from '@components/auth/AccountSessionProvider';
 import { getLocale } from '@lib/i18n';
 import type {
+  AssistantPositionFocus,
   PortfolioAssistantFeedback,
   PortfolioAssistantFeedbackList,
   PortfolioAssistantMessage,
@@ -107,7 +108,11 @@ export interface PortfolioAssistantConversationState {
   isStreaming: boolean;
   error: string | null;
   errorCode: string | null;
-  sendMessage: (message: string, forwardDays: number) => Promise<void>;
+  sendMessage: (
+    message: string,
+    forwardDays: number,
+    positionFocus?: AssistantPositionFocus,
+  ) => Promise<void>;
   stop: () => void;
 }
 
@@ -251,7 +256,7 @@ export function usePortfolioAssistantConversation(
   }, [isStreaming, onEvent, resumableMessageId, runStream, threadId]);
 
   const sendMessage = useCallback(
-    async (message: string, forwardDays: number) => {
+    async (message: string, forwardDays: number, positionFocus?: AssistantPositionFocus) => {
       if (!threadId || isStreaming) return;
       const content = message.trim();
       if (!content) return;
@@ -270,7 +275,13 @@ export function usePortfolioAssistantConversation(
       await runStream((signal) =>
         streamPortfolioAssistantMessage(
           threadId,
-          { clientMessageId, message: content, forwardDays, locale: getLocale() },
+          {
+            clientMessageId,
+            message: content,
+            forwardDays,
+            locale: getLocale(),
+            ...(positionFocus ? { positionFocus } : {}),
+          },
           signal,
           onEvent,
         ),

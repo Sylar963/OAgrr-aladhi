@@ -161,22 +161,46 @@ interface TradeRow {
   traded_at: Date;
 }
 
+function* tradeBatches(trades: PersistedExchangeTrade[]) {
+  const ids = new Set<string>();
+  let batch: PersistedExchangeTrade[] = [];
+  for (const trade of trades) {
+    // PostgreSQL cannot update the same conflict target twice in one statement.
+    if (batch.length === 250 || ids.has(trade.tradeId)) {
+      yield batch;
+      batch = [];
+      ids.clear();
+    }
+    ids.add(trade.tradeId);
+    batch.push(trade);
+  }
+  if (batch.length) yield batch;
+}
+
 export class PostgresExchangePortfolioLedgerStore implements ExchangePortfolioLedgerStore {
   readonly enabled = true;
   private pool: Pool | null = null;
 
-  constructor(private readonly poolFactory: () => Pool) {}
+  constructor(
+    private readonly poolFactory: () => Pool,
+    private readonly dailyMode: 'off' | 'write' | 'read' = 'off',
+  ) {}
 
-  static fromConnectionString(connectionString: string): PostgresExchangePortfolioLedgerStore {
-    return new PostgresExchangePortfolioLedgerStore(() =>
-      createPgPool({
-        connectionString,
-        max: 2,
-        connectionTimeoutMillis: 5_000,
-        statement_timeout: 15_000,
-        query_timeout: 15_000,
-        idleTimeoutMillis: 10_000,
-      }),
+  static fromConnectionString(
+    connectionString: string,
+    dailyMode: 'off' | 'write' | 'read' = 'off',
+  ): PostgresExchangePortfolioLedgerStore {
+    return new PostgresExchangePortfolioLedgerStore(
+      () =>
+        createPgPool({
+          connectionString,
+          max: 2,
+          connectionTimeoutMillis: 5_000,
+          statement_timeout: 15_000,
+          query_timeout: 15_000,
+          idleTimeoutMillis: 10_000,
+        }),
+      dailyMode,
     );
   }
 
@@ -267,26 +291,21 @@ export class PostgresExchangePortfolioLedgerStore implements ExchangePortfolioLe
     const client = await this.getPool().connect();
     try {
       await client.query('BEGIN');
-      for (const trade of trades) {
+      if (this.dailyMode !== 'off') {
         await client.query(
-          `INSERT INTO exchange_portfolio_trades (
-             account_id, venue, trade_id, order_id, group_id, instrument_name, underlying,
-             expiry, strike, option_right, direction, amount, price_usd, fee_usd,
-             realized_pnl_usd, liquidity_role, traded_at, underlying_price_usd
-           ) VALUES (
-             $1, $2, $3, $4, $5, $6, $7, $8::date, $9, $10, $11, $12, $13, $14,
-             $15, $16, $17, $18
-           )
-           ON CONFLICT (account_id, venue, trade_id) DO UPDATE SET
-             order_id = EXCLUDED.order_id,
-             group_id = EXCLUDED.group_id,
-             fee_usd = EXCLUDED.fee_usd,
-             realized_pnl_usd = EXCLUDED.realized_pnl_usd,
-             liquidity_role = EXCLUDED.liquidity_role,
-             underlying_price_usd = EXCLUDED.underlying_price_usd`,
-          [
-            accountId,
-            venue,
+          `INSERT INTO exchange_portfolio_sync (account_id,venue)
+          VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+          [accountId, venue],
+        );
+        await client.query(
+          'SELECT 1 FROM exchange_portfolio_sync WHERE account_id=$1 AND venue=$2 FOR UPDATE',
+          [accountId, venue],
+        );
+      }
+      for (const batch of tradeBatches(trades)) {
+        const values: (string | number | Date | null)[] = [accountId, venue];
+        const placeholders = batch.map((trade) => {
+          const fields = [
             trade.tradeId,
             trade.orderId,
             trade.groupId,
@@ -303,13 +322,35 @@ export class PostgresExchangePortfolioLedgerStore implements ExchangePortfolioLe
             trade.liquidityRole,
             new Date(trade.timestampMs),
             trade.underlyingPriceUsd ?? null,
-          ],
+          ];
+          const params = fields.map((field) => '$' + values.push(field));
+          return `($1,$2,${params.join(',')})`;
+        });
+        await client.query(
+          `INSERT INTO exchange_portfolio_trades (
+             account_id, venue, trade_id, order_id, group_id, instrument_name, underlying,
+             expiry, strike, option_right, direction, amount, price_usd, fee_usd,
+             realized_pnl_usd, liquidity_role, traded_at, underlying_price_usd
+           ) VALUES ${placeholders.join(',')}
+           ON CONFLICT (account_id, venue, trade_id) DO UPDATE SET
+             order_id = EXCLUDED.order_id,
+             group_id = EXCLUDED.group_id,
+             fee_usd = EXCLUDED.fee_usd,
+             realized_pnl_usd = EXCLUDED.realized_pnl_usd,
+             liquidity_role = EXCLUDED.liquidity_role,
+             underlying_price_usd = EXCLUDED.underlying_price_usd
+           WHERE (exchange_portfolio_trades.order_id, exchange_portfolio_trades.group_id,
+             exchange_portfolio_trades.fee_usd, exchange_portfolio_trades.realized_pnl_usd,
+             exchange_portfolio_trades.liquidity_role, exchange_portfolio_trades.underlying_price_usd)
+           IS DISTINCT FROM (EXCLUDED.order_id, EXCLUDED.group_id, EXCLUDED.fee_usd,
+             EXCLUDED.realized_pnl_usd, EXCLUDED.liquidity_role, EXCLUDED.underlying_price_usd)`,
+          values,
         );
       }
       const historyFrom =
         trades.length === 0
           ? null
-          : new Date(Math.min(...trades.map((trade) => trade.timestampMs)));
+          : new Date(trades.reduce((min, trade) => Math.min(min, trade.timestampMs), Infinity));
       await client.query(
         `INSERT INTO exchange_portfolio_sync (
            account_id, venue, trades_synced_at, history_from
@@ -323,6 +364,9 @@ export class PostgresExchangePortfolioLedgerStore implements ExchangePortfolioLe
            END`,
         [accountId, venue, syncedAt, historyFrom],
       );
+      if (this.dailyMode !== 'off') {
+        await client.query('SELECT exchange_refresh_trade_days($1,$2,14)', [accountId, venue]);
+      }
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -374,7 +418,7 @@ export class PostgresExchangePortfolioLedgerStore implements ExchangePortfolioLe
     venue: ExchangePortfolioVenue,
     underlying?: string,
   ): Promise<ExchangeTradeSummary> {
-    const result = await this.getPool().query<{
+    type SummaryRow = {
       trade_count: string;
       gross_buy_premium_usd: number;
       gross_sell_premium_usd: number;
@@ -385,8 +429,33 @@ export class PostgresExchangePortfolioLedgerStore implements ExchangePortfolioLe
       history_from: Date | null;
       last_trade_at: Date | null;
       trades_synced_at: Date | null;
-    }>(
-      `SELECT
+    };
+    const scope = [accountId, venue, underlying ?? null];
+    const daily =
+      this.dailyMode === 'read'
+        ? await this.getPool().query<SummaryRow>(
+            `SELECT coalesce(sum(t.fills),0)::text AS trade_count,
+        coalesce(sum(t.bought),0) AS gross_buy_premium_usd,
+        coalesce(sum(t.sold),0) AS gross_sell_premium_usd,
+        sum(t.fees) AS known_fees_usd, sum(t.realized) AS realized_pnl_usd,
+        coalesce(sum(t.missing_fees),0)::text AS fills_without_fee,
+        coalesce(sum(t.missing_realized),0)::text AS fills_without_realized_pnl,
+        min(t.first_fill) AS history_from, max(t.last_fill) AS last_trade_at,
+        s.trades_synced_at
+       FROM exchange_portfolio_sync s
+       LEFT JOIN exchange_trade_daily t ON t.account_id=s.account_id AND t.venue=s.venue
+         AND ($3::text IS NULL OR t.underlying = $3)
+       WHERE s.account_id=$1 AND s.venue=$2 AND s.daily_initialized
+         AND NOT EXISTS (SELECT 1 FROM exchange_trade_dirty_days d
+           WHERE d.account_id=s.account_id AND d.venue=s.venue)
+       GROUP BY s.trades_synced_at`,
+            scope,
+          )
+        : null;
+    const result = daily?.rows.length
+      ? daily
+      : await this.getPool().query<SummaryRow>(
+          `SELECT
          COUNT(t.trade_id)::text AS trade_count,
          COALESCE(SUM(t.price_usd * t.amount) FILTER (WHERE t.direction = 'buy'), 0)
            AS gross_buy_premium_usd,
@@ -404,8 +473,8 @@ export class PostgresExchangePortfolioLedgerStore implements ExchangePortfolioLe
          ON t.account_id = s.account_id AND t.venue = s.venue
         AND ($3::text IS NULL OR t.underlying = $3)
        WHERE s.account_id = $1 AND s.venue = $2`,
-      [accountId, venue, underlying ?? null],
-    );
+          scope,
+        );
     const row = result.rows[0];
     return {
       tradeCount: Number(row?.trade_count ?? 0),

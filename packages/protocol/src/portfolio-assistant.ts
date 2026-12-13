@@ -83,11 +83,23 @@ export type PortfolioAssistantMessagePage = z.infer<typeof PortfolioAssistantMes
 export const PortfolioAssistantLocaleSchema = z.enum(['en', 'es']);
 export type PortfolioAssistantLocale = z.infer<typeof PortfolioAssistantLocaleSchema>;
 
+export const AssistantPositionFocusSchema = z
+  .object({
+    legId: z.string().min(1).max(512),
+    underlying: z.string().min(1).max(32),
+    expiry: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    strike: z.number().finite().positive(),
+    optionRight: z.enum(['call', 'put']),
+  })
+  .strict();
+export type AssistantPositionFocus = z.infer<typeof AssistantPositionFocusSchema>;
+
 export const SendPortfolioAssistantMessageRequestSchema = z.object({
   clientMessageId: z.string().uuid(),
   message: z.string().trim().min(1).max(4_000),
   forwardDays: z.number().int().min(0).max(365),
   locale: PortfolioAssistantLocaleSchema.optional(),
+  positionFocus: AssistantPositionFocusSchema.optional(),
 });
 export type SendPortfolioAssistantMessageRequest = z.infer<
   typeof SendPortfolioAssistantMessageRequestSchema

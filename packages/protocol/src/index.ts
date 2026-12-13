@@ -334,6 +334,8 @@ export {
   PortfolioAssistantMemoryItemSchema,
   PortfolioAssistantMemorySchema,
   type PortfolioAssistantMessage,
+  type AssistantPositionFocus,
+  AssistantPositionFocusSchema,
   type PortfolioAssistantLocale,
   PortfolioAssistantLocaleSchema,
   type PortfolioAssistantMessagePage,

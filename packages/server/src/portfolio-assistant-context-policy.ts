@@ -8,13 +8,30 @@ export interface AssistantContextPolicy {
   scenarios: boolean;
 }
 
-export function selectAssistantContextPolicy(question?: string): AssistantContextPolicy {
+export function selectAssistantContextPolicy(
+  question?: string,
+  previousIntent?: PortfolioAssistantIntent,
+): AssistantContextPolicy {
   const text = (question ?? '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
   const full = { intent: 'portfolio', market: true, history: true, scenarios: true } as const;
   if (!text.trim()) return full;
+  const followUp =
+    /^[¿]?(?:and|what about|how about|y|que hay de) (?:the |el |la )?(delta|gamma|theta|vega|vanna|volga)[?.!]*$/.test(
+      text.trim(),
+    );
+  if (followUp && (previousIntent === 'exposure' || previousIntent === 'theory')) {
+    return { intent: previousIntent, market: false, history: false, scenarios: false };
+  }
+  if (
+    /last review|previous review|since (?:my |the )?last|ultima revision|revision anterior/.test(
+      text,
+    )
+  ) {
+    return { ...full, intent: 'comparison' };
+  }
   if (
     /\b(history|historical|audit|recorded|fills?|realized|realised|historial|historico|auditoria)\b/.test(
       text,
@@ -24,13 +41,6 @@ export function selectAssistantContextPolicy(question?: string): AssistantContex
     )
   ) {
     return { intent: 'accounting', market: false, history: true, scenarios: false };
-  }
-  if (
-    /last review|previous review|since (?:my |the )?last|ultima revision|revision anterior/.test(
-      text,
-    )
-  ) {
-    return { ...full, intent: 'comparison' };
   }
   const complex =
     /\b(hedge|trade|buy|sell|roll|scenario|stress|recommend|alternative|strategy|strategies|compare|risk|outlook|price|iv|volatility|cobertura|comprar|vender|escenario|riesgo|alternativas|estrategia|precio|volatilidad)\b/;

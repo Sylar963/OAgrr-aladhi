@@ -1,3 +1,4 @@
+import { MarketReadScope } from './assistant-market/market-read-scope.js';
 import { createHash } from 'node:crypto';
 
 import { logger } from '@oggregator/core';
@@ -178,6 +179,14 @@ export class PortfolioAssistantConversationService {
         404,
         false,
       );
+    return this.readAuthorizedHistory(userId, threadId, cursor);
+  }
+
+  private async readAuthorizedHistory(
+    userId: string,
+    threadId: string,
+    cursor?: string,
+  ): Promise<PortfolioAssistantMessagePage> {
     const rows = await this.store.listPortfolioAssistantMessages({
       userId,
       threadId,
@@ -188,7 +197,8 @@ export class PortfolioAssistantConversationService {
     const selected = hasMore ? rows.slice(1) : rows;
     return {
       messages: selected.map(mapMessage),
-      nextCursor: hasMore && selected[0] ? String(selected[0].createdAt.getTime()) : null,
+      nextCursor:
+        hasMore && selected[0] ? `${selected[0].createdAt.getTime()}:${selected[0].id}` : null,
     };
   }
 
@@ -198,8 +208,22 @@ export class PortfolioAssistantConversationService {
     input: SendPortfolioAssistantMessageRequest,
     signal: AbortSignal,
   ): AsyncIterable<PortfolioAssistantStreamEvent> {
-    await this.accessService.requirePortfolioAssistantEntitlement(user.id);
-    await this.usageLimiter.requirePortfolioAssistantQuestionAllowance(user.id);
+    const requestStart = performance.now();
+    const stageMs: Record<string, number> = {};
+    const measure = async <T>(stage: string, work: () => Promise<T>): Promise<T> => {
+      const start = performance.now();
+      try {
+        return await work();
+      } finally {
+        stageMs[stage] = (stageMs[stage] ?? 0) + performance.now() - start;
+      }
+    };
+    await measure('entitlement', () =>
+      this.accessService.requirePortfolioAssistantEntitlement(user.id),
+    );
+    await measure('allowance', () =>
+      this.usageLimiter.requirePortfolioAssistantQuestionAllowance(user.id),
+    );
     const release = this.usageLimiter.acquirePortfolioAssistantConcurrencyLease(user.id);
     const startedAt = new Date(this.now());
     let assistantMessageId: string | null = null;
@@ -213,7 +237,9 @@ export class PortfolioAssistantConversationService {
     let runOutcome: PortfolioAssistantUsageOutcome | null = null;
     let runErrorCode: string | null = null;
     try {
-      const thread = await this.store.findOwnedPortfolioAssistantThread(user.id, threadId);
+      const thread = await measure('ownership', () =>
+        this.store.findOwnedPortfolioAssistantThread(user.id, threadId),
+      );
       if (!thread || thread.accountId !== user.accountId)
         throw new PortfolioAssistantServiceError(
           'thread_not_found',
@@ -230,42 +256,63 @@ export class PortfolioAssistantConversationService {
           false,
         );
       yield { type: 'progress', stage: 'loading_portfolio' };
-      const context = yield* relayAssistantEvents(async (emit) =>
-        this.contextBuilder.buildPortfolioAssistantContext({
-          accountId: user.accountId,
-          source: source.data,
-          underlying: thread.underlying,
-          forwardDays: input.forwardDays,
-          question: input.message,
-          onProgress: (stage) => emit({ type: 'progress', stage }),
-          userMemoryFacts: (await this.memory?.loadUserMemoryFacts(user.id)) ?? null,
-        }),
-      );
-      const historyPage = await this.loadPortfolioAssistantMessages(user.id, threadId);
-      const evidence = buildAssistantEvidence(context, input.message, historyPage.messages);
-      context.reviewComparison = evidence.comparison;
-      const contextMessage = yield* relayAssistantEvents(async (emit) =>
-        this.buildContextMessage(
-          context,
-          input.message,
-          historyPage.messages,
-          user.id,
-          threadId,
-          (stage) => emit({ type: 'progress', stage }),
+      const [historyPage, userMemoryFacts] = await Promise.all([
+        measure('history', () => this.readAuthorizedHistory(user.id, threadId)),
+        measure('memory', async () => (await this.memory?.loadUserMemoryFacts(user.id)) ?? null),
+      ]);
+      const last = historyPage.messages.at(-1);
+      const previous =
+        last?.role === 'assistant' && last.status === 'complete' ? last.evidence : null;
+      const context = yield* relayAssistantEvents((emit) =>
+        measure('context', () =>
+          new MarketReadScope().run(() =>
+            this.contextBuilder.buildPortfolioAssistantContext({
+              accountId: user.accountId,
+              source: source.data,
+              underlying: thread.underlying,
+              forwardDays: input.forwardDays,
+              question: input.message,
+              positionFocus: input.positionFocus,
+              ...(previous &&
+              previous.snapshot.source === source.data &&
+              previous.snapshot.underlying === thread.underlying &&
+              previous.snapshot.forwardDays === input.forwardDays
+                ? { previousIntent: previous.intent }
+                : {}),
+              onProgress: (stage) => emit({ type: 'progress', stage }),
+              userMemoryFacts,
+            }),
+          ),
         ),
       );
-      const exchange = await this.store.beginPortfolioAssistantExchange({
-        evidence,
-        userId: user.id,
-        threadId,
-        clientMessageId: input.clientMessageId,
-        userMessageId: crypto.randomUUID(),
-        assistantMessageId: crypto.randomUUID(),
-        content: input.message,
-        portfolioGeneratedAt: new Date(context.generatedAt),
-        contextDigest: createHash('sha256').update(contextMessage).digest('hex'),
-        createdAt: startedAt,
-      });
+      const evidence = buildAssistantEvidence(context, input.message, historyPage.messages);
+      context.reviewComparison = evidence.comparison;
+      const contextMessage = yield* relayAssistantEvents((emit) =>
+        measure('promptAndPrefetch', () =>
+          this.buildContextMessage(
+            context,
+            input.message,
+            historyPage.messages,
+            user.id,
+            threadId,
+            (stage) => emit({ type: 'progress', stage }),
+          ),
+        ),
+      );
+      const exchange = await measure('exchange', () =>
+        this.store.beginPortfolioAssistantExchange({
+          evidence,
+          userId: user.id,
+          threadId,
+          clientMessageId: input.clientMessageId,
+          userMessageId: crypto.randomUUID(),
+          assistantMessageId: crypto.randomUUID(),
+          content: input.message,
+          portfolioGeneratedAt: new Date(context.generatedAt),
+          contextDigest: createHash('sha256').update(contextMessage).digest('hex'),
+          createdAt: startedAt,
+        }),
+      );
       assistantMessageId = exchange.assistantMessage.id;
       yield {
         type: 'message_started',
@@ -318,6 +365,8 @@ export class PortfolioAssistantConversationService {
       });
       releaseRuntimeMetrics = beginPortfolioAssistantRuntimeRequest();
       yield { type: 'progress', stage: 'writing_answer' };
+      const gatewayStart = performance.now();
+      stageMs['preparation'] = gatewayStart - requestStart;
       let lastCheckpoint = this.now();
       const replyId = assistantMessageId;
       yield* relayAssistantEvents(async (emit) => {
@@ -333,12 +382,16 @@ export class PortfolioAssistantConversationService {
             signal,
           )) {
             if (event.type === 'text_delta') {
-              if (event.delta.trim() && firstTokenMs == null)
+              if (event.delta.trim() && firstTokenMs == null) {
                 firstTokenMs = Math.max(0, this.now() - startedAt.getTime());
+                stageMs['gatewayFirstToken'] = performance.now() - gatewayStart;
+              }
               accumulated += event.delta;
               emit({ type: 'text_delta', assistantMessageId: replyId, delta: event.delta });
               if (this.now() - lastCheckpoint >= 5_000) {
-                await this.store.checkpointPortfolioAssistantMessage(replyId, accumulated);
+                await measure('checkpoint', () =>
+                  this.store.checkpointPortfolioAssistantMessage(replyId, accumulated),
+                );
                 lastCheckpoint = this.now();
               }
             } else {
@@ -455,6 +508,8 @@ export class PortfolioAssistantConversationService {
             positionCount: telemetry.positionCount,
             contextCharacterCount: telemetry.contextCharacterCount,
             historyMessageCount: telemetry.historyMessageCount,
+            stageMs,
+            requestElapsedMs: performance.now() - requestStart,
             provider: 'hermes',
             model: this.configuration.model,
             inputTokens,

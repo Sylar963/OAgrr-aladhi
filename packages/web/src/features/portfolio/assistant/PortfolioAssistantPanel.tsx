@@ -24,6 +24,8 @@ import { assistantErrorFrom, assistantErrorText } from './i18n';
 
 const messages = defineMessages(
   {
+    focus: 'Focus',
+    entireBook: 'Entire portfolio',
     waiting: 'waiting',
     eyebrow: 'PORTFOLIO INTELLIGENCE',
     askHermes: 'Ask Hermes',
@@ -60,6 +62,8 @@ const messages = defineMessages(
     footer: 'Explains Oggregator calculations; does not place trades.',
   },
   {
+    focus: 'Enfoque',
+    entireBook: 'Portafolio completo',
     waiting: 'esperando',
     eyebrow: 'INTELIGENCIA DE PORTAFOLIO',
     askHermes: 'Pregúntale a Hermes',
@@ -129,6 +133,14 @@ export function PortfolioAssistantPanel({
   const canLoadConversation = enabled || providerUnavailable;
   const thread = usePortfolioAssistantThread(source, underlying, canLoadConversation);
   const conversation = usePortfolioAssistantConversation(thread.threadId);
+  const [selectedId, setSelectedId] = useState('');
+  const selectedPosition = positions.find((leg) => leg.legId === selectedId);
+  useEffect(() => {
+    setSelectedId('');
+  }, [thread.threadId, source, underlying, session.accountId]);
+  useEffect(() => {
+    if (!selectedPosition) setSelectedId('');
+  }, [selectedPosition]);
   const [draft, setDraft] = useState('');
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
   const [showMemory, setShowMemory] = useState(false);
@@ -156,7 +168,7 @@ export function PortfolioAssistantPanel({
       if (event.key !== 'Tab') return;
       const focusable = [
         ...(panelRef.current?.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]',
+          'button:not(:disabled), textarea:not(:disabled), a[href], select:not(:disabled), summary, [tabindex="0"]',
         ) ?? []),
       ];
       const first = focusable[0];
@@ -196,7 +208,18 @@ export function PortfolioAssistantPanel({
     if (!message) return;
     setLastPrompt(message);
     setDraft('');
-    await conversation.sendMessage(message, forwardDays);
+    if (selectedPosition) {
+      const { legId, underlying, expiry, strike, optionRight } = selectedPosition;
+      await conversation.sendMessage(message, forwardDays, {
+        legId,
+        underlying,
+        expiry,
+        strike,
+        optionRight,
+      });
+    } else {
+      await conversation.sendMessage(message, forwardDays);
+    }
   };
 
   const refreshAccess = async () => {
@@ -383,6 +406,25 @@ export function PortfolioAssistantPanel({
                 </button>
               )}
             </div>
+          )}
+          {positions.length > 0 && (
+            <label className={styles.positionFocus}>
+              {t('focus')}
+              <select
+                value={selectedId}
+                onChange={(event) => setSelectedId(event.target.value)}
+                disabled={conversation.isStreaming}
+              >
+                <option value="">{t('entireBook')}</option>
+                {positions.map((leg) => (
+                  <option key={leg.legId} value={leg.legId}>
+                    {leg.underlying} · {leg.expiry} · {leg.strike} {leg.optionRight.toUpperCase()} ·{' '}
+                    {leg.size > 0 ? '+' : ''}
+                    {leg.size}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
           <PortfolioAssistantComposer
             value={draft}

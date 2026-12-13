@@ -1,3 +1,4 @@
+import { MarketReadScope } from './market-read-scope.js';
 import { createHash } from 'node:crypto';
 
 export type AssistantToolCallOutcome = 'ok' | 'rejected_input' | 'failed' | 'timeout';
@@ -32,6 +33,7 @@ export interface AssistantRunRegistryOptions {
 }
 
 interface ActiveRun extends AssistantRunStart {
+  reads: MarketReadScope;
   startedAt: number;
   tools: AssistantRunToolSummary;
 }
@@ -75,6 +77,7 @@ export class AssistantRunRegistry {
     }
     this.runs.set(run.requestId, {
       ...run,
+      reads: new MarketReadScope(),
       startedAt: this.now(),
       tools: emptyAssistantRunToolSummary(),
     });
@@ -93,6 +96,10 @@ export class AssistantRunRegistry {
     if (this.runs.size > 1) return { mode: 'ambiguous', candidateCount: this.runs.size };
     const only = this.runs.keys().next().value;
     return only === undefined ? { mode: 'none' } : { mode: 'single_active', requestId: only };
+  }
+
+  marketReads(attribution: AssistantToolAttribution): MarketReadScope | undefined {
+    return attribution.mode === 'exact' ? this.runs.get(attribution.requestId)?.reads : undefined;
   }
 
   recordToolCall(

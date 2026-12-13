@@ -79,6 +79,16 @@ describe('saved review evidence', () => {
       evidence.comparison?.changes.find((row) => row.metric === 'unrealizedPnlUsd')?.change,
     ).toBeNull();
     expect(evidence.comparison?.positionChanges).toHaveLength(1);
+    const otherHorizon = {
+      ...previous,
+      snapshot: { ...previous.snapshot, forwardDays: previous.snapshot.forwardDays + 1 },
+    };
+    expect(
+      buildAssistantEvidence(input, 'Review', [
+        ...history,
+        { ...history[0]!, evidence: otherHorizon },
+      ]).comparison,
+    ).toEqual(evidence.comparison);
     expect(evidence.assumptions).toContain('changes_not_attribution');
     expect(
       buildAssistantEvidence(input, 'Review', [{ ...history[0]!, status: 'failed' }]).comparison,
@@ -138,6 +148,18 @@ describe('selective context', () => {
     ['Which expiry has most theta and why did equity change?', 'portfolio'],
   ])('routes %s conservatively to %s', (question, intent) => {
     expect(selectAssistantContextPolicy(question).intent).toBe(intent);
+  });
+
+  it('uses the previous intent only for narrow bilingual follow-ups', () => {
+    expect(selectAssistantContextPolicy('And gamma?', 'theory').intent).toBe('theory');
+    expect(selectAssistantContextPolicy('¿Y la gamma?', 'exposure').intent).toBe('exposure');
+    expect(selectAssistantContextPolicy('And gamma?').intent).toBe('portfolio');
+    expect(selectAssistantContextPolicy('And gamma if BTC falls?', 'exposure').scenarios).toBe(
+      true,
+    );
+    expect(selectAssistantContextPolicy('Fills since my last review?', 'accounting').intent).toBe(
+      'comparison',
+    );
   });
 
   it('reduces context while preserving positions, risk bounds and missing-data limitations', () => {

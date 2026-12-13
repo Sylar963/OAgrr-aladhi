@@ -125,15 +125,17 @@ export function buildAssistantEvidence(
       entryPriceUsd: leg.entryPriceUsd,
       markUpdatedAt: context.markTimestamps?.[leg.legId] ?? null,
     })),
-    positionsTruncated: context.headline.openLegCount > context.positions.length,
+    positionsTruncated:
+      context.positions.length > 100 || context.headline.openLegCount > context.positions.length,
   };
-  const previous = [...history]
-    .reverse()
-    .find(
-      (message) =>
-        message.role === 'assistant' && message.status === 'complete' && message.evidence != null,
-    )?.evidence?.snapshot;
-  const comparison = previous ? compareAssistantSnapshots(previous, snapshot) : null;
+  let comparison: PortfolioAssistantComparison | null = null;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const message = history[i];
+    if (message?.role !== 'assistant' || message.status !== 'complete' || !message.evidence)
+      continue;
+    comparison = compareAssistantSnapshots(message.evidence.snapshot, snapshot);
+    if (comparison) break;
+  }
   const intent = context.contextSelection?.intent ?? 'portfolio';
   const explicit = context.positions.filter(
     (leg) => question.includes(leg.expiry) || question.includes(String(leg.strike)),
@@ -173,7 +175,8 @@ export function buildAssistantEvidence(
     intent,
     snapshot,
     contextSections,
-    relevantLegIds: relevant.map((leg) => leg.legId).slice(0, 100),
+    ...(context.focusedLegId ? {focusedLegId:context.focusedLegId} : {}),
+    relevantLegIds: context.focusedLegId ? [context.focusedLegId] : relevant.map((leg) => leg.legId).slice(0, 100),
     assumptions,
     gaps: [...new Set([...context.limitations, ...context.marketFacts.unavailable])],
     actions:

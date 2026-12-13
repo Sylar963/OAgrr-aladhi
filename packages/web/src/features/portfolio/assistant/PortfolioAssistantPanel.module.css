@@ -1190,3 +1190,29 @@
     animation: none;
   }
 }
+
+.positionFocus {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px;
+  color: var(--assistant-accent);
+  font: 12px var(--font-mono);
+}
+
+.positionFocus select {
+  min-width: 0;
+  flex: 1;
+  background: #101918;
+  color: var(--assistant-ink);
+  border: 1px solid #314744;
+  border-radius: 4px;
+  padding: 6px;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
+.positionFocus select:focus-visible {
+  outline: 2px solid var(--assistant-accent);
+  outline-offset: 2px;
+}

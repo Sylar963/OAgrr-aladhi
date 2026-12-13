@@ -11,6 +11,10 @@ const ArgsSchema = z.object({
   'wait-ms': z.coerce.number().int().min(0).max(60_000).default(0),
 });
 const REQUIRED_TOOLS = [
+  'oggregator_get_platform_capabilities',
+  'oggregator_get_market_snapshot',
+  'oggregator_compare_venues',
+  'oggregator_get_flow_summary',
   'oggregator_list_underlyings',
   'oggregator_option_chain',
   'oggregator_evaluate_structure',

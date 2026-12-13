@@ -91,6 +91,7 @@ const EVIDENCE: PortfolioAssistantEvidence = {
 
 beforeEach(() => {
   mocks.messages = [];
+  mocks.send.mockClear();
   vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => {
     fn(0);
     return 0;
@@ -140,6 +141,37 @@ describe('Hermes portfolio briefing', () => {
 });
 
 describe('Hermes evidence and expanded chat', () => {
+  it('sends only the selected instrument identity and supports returning to the whole portfolio', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PortfolioAssistantPanel
+          source="manual"
+          underlying="BTC"
+          forwardDays={7}
+          generatedAt={1}
+          positions={[POSITION]}
+          metrics={METRICS}
+        />
+      </QueryClientProvider>,
+    );
+    const ask = () => {
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Review this' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    };
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'held' } });
+    ask();
+    expect(mocks.send).toHaveBeenLastCalledWith('Review this', 7, {
+      legId: 'held',
+      underlying: 'BTC',
+      expiry: '2026-11-27',
+      strike: 80000,
+      optionRight: 'call',
+    });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '' } });
+    ask();
+    expect(mocks.send).toHaveBeenLastCalledWith('Review this', 7);
+  });
+
   it('prepares alternatives without spending a question and navigates out of expanded chat', () => {
     mocks.messages = [
       {

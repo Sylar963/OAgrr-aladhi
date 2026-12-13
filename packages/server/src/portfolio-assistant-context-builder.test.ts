@@ -92,11 +92,13 @@ function diagonalRuntime(): PortfolioRuntime {
 function assembleDiagonal(
   maxContextCharacters: number,
   userMemoryFacts?: PortfolioAssistantContext['userMemoryFacts'],
+  positionFocus?: PositionLeg,
 ) {
   const runtime = diagonalRuntime();
   const computation = runtime.computeMetricsAt(0);
   if (computation.error != null) throw new Error(computation.error.message);
   return assemblePortfolioAssistantContext({
+    positionFocus,
     source: 'manual',
     underlying: 'BTC',
     forwardDays: 0,
@@ -280,6 +282,22 @@ describe('shock facts', () => {
 });
 
 describe('assemblePortfolioAssistantContext', () => {
+  it('keeps the selected position through compaction and rejects stale instrument identity', () => {
+    const selected = leg('short-oct30-85000-c', '2026-10-30', 85000, 99, 1);
+    const context = assembleDiagonal(100, null, selected);
+    expect(context.positions[0]?.size).toBe(-1);
+    expect(buildAssistantEvidence(context, 'This one?', [])).toMatchObject({
+      focusedLegId: selected.legId,
+      relevantLegIds: [selected.legId],
+    });
+    expect(() => assembleDiagonal(100, null, { ...selected, strike: 1 })).toThrow(
+      'Selected position changed',
+    );
+    expect(() => assembleDiagonal(100, null, { ...selected, legId: 'unknown' })).toThrow(
+      'Selected position changed',
+    );
+  });
+
   it('derives riskBudgetFacts from the engine for an uncovered diagonal', () => {
     const context = assembleDiagonal(160_000);
     expect(context.riskBudgetFacts.worstLossUsd).toBeNull();

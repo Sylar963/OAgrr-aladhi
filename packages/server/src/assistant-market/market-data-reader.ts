@@ -1,3 +1,4 @@
+import { readMarketPath } from './market-read-scope.js';
 import {
   AlphaLottoScannerResponseSchema,
   AlphaIronFlyScannerResponseSchema,
@@ -115,7 +116,7 @@ export class AssistantMarketDataReader {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const response = await Promise.race([
-        injector(path),
+        readMarketPath(injector, path),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
         }),

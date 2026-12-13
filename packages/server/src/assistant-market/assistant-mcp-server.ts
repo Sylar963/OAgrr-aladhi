@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { AlphaIronFlyScannerResponseSchema, VENUE_IDS } from '@oggregator/protocol';
+import { AlphaIronFlyScannerResponseSchema, FlowTradeSchema, VENUE_IDS } from '@oggregator/protocol';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
@@ -19,6 +19,7 @@ import type { OptionsLibrary } from './options-library.js';
 import { runStructureSearchTool, StructureSearchToolInputSchema } from './structure-search-tool.js';
 import { runThalexMarginPreviewTool, ThalexMarginPreviewToolInputSchema } from './thalex-margin-preview-tool.js';
 import type { StructureToolPortfolioAccess } from './structure-tool-support.js';
+import { summarizeFlow, venueComparison } from './platform-analysis.js';
 import { type ToolErrorCode, type ToolErrorPayload, toolErrorPayload } from './tool-errors.js';
 
 const SERVER_INFO = { name: 'oggregator-market', version: '1.0.0' };
@@ -140,7 +141,7 @@ export function buildAssistantMcpTools(
   portfolio: StructureToolPortfolioAccess,
   now: () => number = Date.now,
 ): ToolDefinition[] {
-  return [
+  const tools: ToolDefinition[] = [
     tool({
       name: 'oggregator_list_underlyings',
       description: 'List every underlying with listed options across Oggregator venues.',
@@ -409,7 +410,81 @@ export function buildAssistantMcpTools(
         };
       },
     }),
+    tool({
+      name: 'oggregator_compare_venues',
+      description: 'Compare top-of-book quotes, spread, sizes, quote age and available fee estimates for one strike and side across venues.',
+      input: z.object({underlying, expiry:z.iso.date(), strike:z.number().positive(), right:z.enum(['call','put'])}),
+      run: async ({underlying,expiry,strike,right}) => {
+        const chain = unwrap(await reader.executableQuotes(underlying,expiry,[strike]));
+        if (chain.underlying !== underlying.trim().toUpperCase() || chain.expiry !== expiry)
+          throw new ToolInputError('Chain scope mismatch.', 'upstream_error');
+        return venueComparison(chain,strike,right,now());
+      },
+    }),
+    tool({
+      name: 'oggregator_get_flow_summary',
+      description: 'Summarize up to 50 distinct recent option prints over overlapping 5, 15 and 60 minute windows. Partial sample only.',
+      input: z.object({underlying}),
+      run: async ({underlying}) => {
+        const symbol=underlying.trim().toUpperCase();
+        const result=unwrap(await reader.platformData('flow',{underlying:symbol,limit:50}));
+        const envelope=z.object({data:z.object({underlying:z.literal(symbol),trades:z.array(z.unknown()).max(50)})}).safeParse(result);
+        if (!envelope.success) throw new ToolInputError('Flow scope mismatch.', 'upstream_error');
+        return summarizeFlow(envelope.data.data.trades.map(t=>FlowTradeSchema.parse(t)),symbol,now());
+      },
+    }),
+    tool({
+      name: 'oggregator_get_market_snapshot',
+      description: 'Read spot, volatility context and ATM term structure together. Check missing sources and observation times before comparing.',
+      input: z.object({ underlying }),
+      run: async ({ underlying }) => {
+        const startedAt = now();
+        const [overview, surface] = await Promise.all([
+          reader.marketOverview(underlying),
+          reader.volSurface(underlying, { includeVenueAtm: false, maxExpiries: 8 }),
+        ]);
+        if (!overview.ok && !surface.ok) return unwrap(overview);
+        const missing = [
+          ...(!overview.ok || overview.data.spot24h == null ? ['spot24h'] : []),
+          ...(!overview.ok || overview.data.dvol == null ? ['dvol'] : []),
+          ...(!overview.ok || overview.data.volatilityContext == null ? ['volatilityContext'] : []),
+          ...(!surface.ok ? ['surface'] : []),
+        ];
+        return {
+          underlying, startedAt, retrievedAt: now(),
+          sources: ['/api/stats', '/api/alpha/market-context', '/api/surface'],
+          missing,
+          overview: overview.ok ? overview.data : null,
+          surface: surface.ok ? surface.data : null,
+          notes: ['Retrieval times bound the request only. Observations may differ in age. Check individual quotes before pricing.'],
+        };
+      },
+    }),
   ];
+  tools.push(tool({
+    name: 'oggregator_get_platform_capabilities',
+    description: 'Discover the registered read-only tools, current listed assets and coverage limitations when the required source is unclear.',
+    input: z.object({}),
+    run: async () => {
+      const listings = await reader.listUnderlyings();
+      return {
+        source: '/api/underlyings',
+        retrievedAt: now(),
+        underlyings: listings.ok ? listings.data.underlyings : null,
+        tools: tools.map(({ name, input }) => ({
+          name,
+          parameters: Object.keys(input.shape),
+          acceptsPortfolioRef: 'portfolioRef' in input.shape,
+        })),
+        notes: [
+          'Registration does not guarantee current data. Check feed_health and item timestamps.',
+          'Resolve listed expiries before querying chains. IV is stored as a fraction.',
+          'A portfolio reference is scoped to the current request. Never infer balances from scanner inputs.',
+        ],
+      };
+    },
+  }));
+  return tools;
 }
 
 function tokenMatches(header: string | undefined, token: string): boolean {
@@ -492,7 +567,9 @@ export class AssistantMcpHandler {
     ) {
       this.runs?.notifyToolStart(attribution, parsed.data.name);
     }
-    const execution = await this.execute(parsed.success ? parsed.data : null);
+    const scope = this.runs?.marketReads(attribution);
+    const execute = () => this.execute(parsed.success ? parsed.data : null);
+    const execution = await (scope ? scope.run(execute) : execute());
     const durationMs = Math.max(0, this.now() - startedAt);
     const metricTool =
       execution.registered && execution.tool != null ? execution.tool : UNREGISTERED_TOOL;

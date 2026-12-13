@@ -9,6 +9,7 @@ const messages = defineMessages(
   {
     evidence: 'Evidence & assumptions',
     snapshot: 'Portfolio snapshot',
+    focus: 'Selected position',
     scope: 'Context supplied',
     history: 'Recorded trading history',
     recorded: 'Recorded fills',
@@ -73,6 +74,7 @@ const messages = defineMessages(
   {
     evidence: 'Evidencia y supuestos',
     snapshot: 'Snapshot del portafolio',
+    focus: 'Posición seleccionada',
     scope: 'Contexto proporcionado',
     history: 'Historial de trading registrado',
     recorded: 'Fills registrados',
@@ -158,6 +160,7 @@ export function PortfolioAssistantEvidence({
   const number = (value: number | null) =>
     value == null ? '—' : value.toLocaleString(locale, { maximumFractionDigits: 4 });
   const snapshot = evidence?.snapshot;
+  const focus = snapshot?.positions.find((leg) => leg.legId === evidence?.focusedLegId);
   const legs =
     snapshot?.positions.filter((leg) => evidence?.relevantLegIds.includes(leg.legId)) ?? [];
   return (
@@ -176,6 +179,12 @@ export function PortfolioAssistantEvidence({
             <p>
               {t('scope')}: {evidence.contextSections.map((section) => t(section)).join(', ')}
             </p>
+            {focus && (
+              <p>
+                {t('focus')} · {focus.underlying} {focus.expiry} {focus.strike}{' '}
+                {focus.optionRight.toUpperCase()}
+              </p>
+            )}
             {evidence.historyAudit && (
               <>
                 <strong>{t('history')}</strong>

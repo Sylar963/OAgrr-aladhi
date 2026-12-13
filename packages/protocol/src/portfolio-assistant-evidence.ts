@@ -122,6 +122,7 @@ export const PortfolioAssistantEvidenceSchema = z.object({
   intent: PortfolioAssistantIntentSchema,
   snapshot: PortfolioAssistantSnapshotSchema,
   contextSections: z.array(z.enum(['portfolio', 'scenarios', 'market', 'trades', 'account'])),
+  focusedLegId: z.string().min(1).max(512).optional(),
   relevantLegIds: z.array(z.string()).max(100),
   assumptions: z.array(
     z.enum([

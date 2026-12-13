@@ -42,6 +42,10 @@ export type EvalDatasetSource = 'synthetic' | 'live' | 'local' | 'unavailable';
  * graded on. Unavailable tools would quote live prices that contradict the fixture market.
  */
 export const EVAL_TOOL_SOURCES: Record<string, EvalDatasetSource> = {
+  oggregator_compare_venues: 'synthetic',
+  oggregator_get_flow_summary: 'live',
+  oggregator_get_platform_capabilities: 'synthetic',
+  oggregator_get_market_snapshot: 'synthetic',
   oggregator_list_underlyings: 'synthetic',
   oggregator_list_expiries: 'synthetic',
   oggregator_market_overview: 'synthetic',

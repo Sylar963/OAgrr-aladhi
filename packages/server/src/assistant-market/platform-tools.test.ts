@@ -14,7 +14,7 @@ function harness(body: unknown, statusCode = 200) {
   const handler = new AssistantMcpHandler(buildAssistantMcpTools(reader, library, {
     refs: new PortfolioRefStore(),
     resolveHeldLegs: async () => [],
-  }), Fastify().log);
+  }, () => Date.UTC(2026, 8, 28)), Fastify().log);
   return {
     inject,
     call: (name: string, args: Record<string, unknown> = {}) =>
@@ -39,6 +39,64 @@ function resultData(reply: unknown) {
 }
 
 describe('assistant platform tools', () => {
+  it('keeps venue prices separate and rejects crossed and undated spreads', async () => {
+    const now = Date.UTC(2026, 8, 28);
+    const { call } = harness({
+      underlying: 'BTC', expiry: '2026-10-02', expiryTs:null, dte:4, stats:{},
+      strikes:[{strike:80000,call:{venues:{
+        deribit:{bid:100,ask:110,asOfMs:now},
+        okx:{bid:120,ask:115,asOfMs:now},
+        thalex:{bid:90,ask:95},
+      }},put:{venues:{}}}],
+    });
+    const result=resultData(await call('oggregator_compare_venues',{underlying:'BTC',expiry:'2026-10-02',strike:80000,right:'call'}));
+    expect(result.data).toMatchObject({quotes:[
+      {venue:'deribit',spreadUsd:10,status:'two_sided'},
+      {venue:'okx',spreadUsd:null,status:'crossed'},
+      {venue:'thalex',spreadUsd:null,status:'unknown_time'},
+    ]});
+  });
+
+  it('counts unique prints with partial notional and excludes future observations',async()=>{
+    const now=Date.UTC(2026,8,28);
+    const print={venue:'deribit',tradeUid:'a',tradeId:null,instrument:'btc',underlying:'BTC',side:'buy',
+      price:10,size:1,iv:null,markPrice:null,indexPrice:null,premiumUsd:null,notionalUsd:null,referencePriceUsd:null,isBlock:false,timestamp:now};
+    const {call}=harness({underlying:'BTC',count:4,trades:[print,print,
+      {...print,tradeUid:'b',timestamp:now-600000,notionalUsd:123,side:'sell'},
+      {...print,tradeUid:'c',timestamp:now+1}]});
+    const result=resultData(await call('oggregator_get_flow_summary',{underlying:'BTC'}));
+    expect(result.data).toMatchObject({uniquePrints:2,windows:[
+      {minutes:5,prints:1,knownNotionalUsd:null},
+      {minutes:15,prints:2,missingNotional:1,knownNotionalUsd:123},
+      {minutes:60,buys:1,sells:1},
+    ]});
+  });
+
+  it('distinguishes registered tools from unavailable listings', async () => {
+    const { call } = harness({}, 503);
+    const result = resultData(await call('oggregator_get_platform_capabilities'));
+    expect(result.data).toMatchObject({
+      underlyings: null,
+      tools: expect.arrayContaining([
+        expect.objectContaining({ name: 'oggregator_preview_thalex_margin', acceptsPortfolioRef: true }),
+        expect.objectContaining({ name: 'oggregator_get_market_snapshot', acceptsPortfolioRef: false }),
+      ]),
+    });
+  });
+
+  it('keeps available observations when part of a snapshot fails', async () => {
+    const { call, inject } = harness({}, 503);
+    inject.mockImplementation(async (path) => path.startsWith('/api/stats?')
+      ? { statusCode: 200, body: { spot: { price: 80000 } } }
+      : { statusCode: 503, body: {} });
+    const result = resultData(await call('oggregator_get_market_snapshot', { underlying: 'BTC' }));
+    expect(result.data).toMatchObject({
+      missing: ['dvol', 'volatilityContext', 'surface'],
+      overview: { spot24h: { price: 80000 } }, surface: null,
+    });
+    expect(inject).toHaveBeenCalledTimes(3);
+  });
+
   it('returns bounded news with provenance and strips unrelated fields', async () => {
     const { call, inject } = harness({
       count: 1,

@@ -1,4 +1,8 @@
-import { type IntervalHistogram, monitorEventLoopDelay } from 'node:perf_hooks';
+import {
+  type IntervalHistogram,
+  monitorEventLoopDelay,
+  PerformanceObserver,
+} from 'node:perf_hooks';
 import type { FastifyBaseLogger } from 'fastify';
 
 import type {
@@ -77,6 +81,7 @@ export interface RuntimeMetricsSnapshot {
     externalMb: number;
     arrayBuffersMb: number;
   };
+  gc: { count: number; totalMs: number; maxMs: number };
   eventLoopLag: {
     p50Ms: number;
     p99Ms: number;
@@ -90,6 +95,8 @@ export interface RuntimeMetricsSnapshot {
   portfolioAssistant: PortfolioAssistantRuntimeMetricsSnapshot;
 }
 
+let gcObserver: PerformanceObserver | null = null;
+let gc = { count: 0, totalMs: 0, maxMs: 0 };
 let histogram: IntervalHistogram | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 // Histogram resets every heartbeat; window starts at that boundary so the
@@ -123,18 +130,30 @@ export function startRuntimeMetrics(log: FastifyBaseLogger): void {
   if (histogram) return;
   histogram = monitorEventLoopDelay({ resolution: 10 });
   histogram.enable();
+  gcObserver = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) {
+      gc.count++;
+      gc.totalMs += entry.duration;
+      gc.maxMs = Math.max(gc.maxMs, entry.duration);
+    }
+  });
+  gcObserver.observe({ entryTypes: ['gc'] });
   windowStartMs = Date.now();
 
   heartbeatTimer = setInterval(() => {
     const snap = getRuntimeMetricsSnapshot();
     log.info(snap, 'runtime metrics heartbeat');
     histogram?.reset();
+    gc = { count: 0, totalMs: 0, maxMs: 0 };
     windowStartMs = Date.now();
   }, HEARTBEAT_INTERVAL_MS);
   heartbeatTimer.unref?.();
 }
 
 export function disposeRuntimeMetrics(): void {
+  gcObserver?.disconnect();
+  gcObserver = null;
+  gc = { count: 0, totalMs: 0, maxMs: 0 };
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
@@ -167,6 +186,7 @@ export function getRuntimeMetricsSnapshot(): RuntimeMetricsSnapshot {
       externalMb: toMb(mem.external),
       arrayBuffersMb: toMb(mem.arrayBuffers),
     },
+    gc: { count: gc.count, totalMs: round1(gc.totalMs), maxMs: round1(gc.maxMs) },
     eventLoopLag: {
       p50Ms: round1(p50Ns / NS_PER_MS),
       p99Ms: round1(p99Ns / NS_PER_MS),
@@ -262,7 +282,9 @@ export function recordPortfolioAssistantToolCall(
 
 // A re-submitted vote (e.g. reasons added after a thumbs-down) counts only what changed, so
 // totals approximate distinct votes rather than clicks.
-export function recordPortfolioAssistantFeedback(input: RecordPortfolioAssistantFeedbackInput): void {
+export function recordPortfolioAssistantFeedback(
+  input: RecordPortfolioAssistantFeedbackInput,
+): void {
   const feedback = portfolioAssistantMetrics.feedback;
   if (input.previous?.vote !== input.vote) {
     feedback.votesTotal[input.vote] = (feedback.votesTotal[input.vote] ?? 0) + 1;

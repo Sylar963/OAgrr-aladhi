@@ -454,10 +454,12 @@ describe('ChainRuntime', () => {
     await runtime.dispose();
   });
 
-  it('batches live deltas on the push interval', async () => {
+  it.each([undefined, 250, 500] as const)('batches live deltas with interval %s', async (interval) => {
+    const pushIntervalMs = interval ?? 500;
     vi.useFakeTimers();
     fetchOptionChainMock.mockResolvedValue(makeChain(1_000, 100));
     const runtime = new ChainRuntime('test', request(), {
+      ...(interval === undefined ? {} : { pushIntervalMs: interval }),
       coordinator: { acquire: vi.fn(async () => ({ release: async () => {} })) } as never,
     });
     await runtime.ready();
@@ -476,7 +478,7 @@ describe('ChainRuntime', () => {
       },
     ]);
 
-    await vi.advanceTimersByTimeAsync(499);
+    await vi.advanceTimersByTimeAsync(pushIntervalMs - 1);
     expect(events.filter((event) => (event as { type?: string }).type === 'delta')).toHaveLength(0);
 
     await vi.advanceTimersByTimeAsync(1);

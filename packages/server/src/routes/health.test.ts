@@ -121,6 +121,7 @@ describe('GET /health', () => {
         heapUsedMb: expect.any(Number),
         heapTotalMb: expect.any(Number),
       },
+      gc: { count: expect.any(Number), totalMs: expect.any(Number), maxMs: expect.any(Number) },
       eventLoopLag: {
         p50Ms: expect.any(Number),
         p99Ms: expect.any(Number),

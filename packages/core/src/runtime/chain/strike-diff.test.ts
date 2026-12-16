@@ -41,6 +41,21 @@ function strike(call: Record<string, VenueQuote>, bestIv = 0.5): EnrichedStrike 
 }
 
 describe('diffEnrichedStrike', () => {
+  it('preserves rounding across decimal boundaries and nested fees', () => {
+    const prev = strike({ deribit: quote({ bid: 9.99999999, delta: -0.123456781 }) });
+    const next = strike({
+      deribit: quote({
+        bid: 10,
+        delta: -0.123456789,
+        estimatedFees: { maker: 0.1000000001, taker: 0.234567891 },
+      }),
+    });
+    expect(diffEnrichedStrike(prev, next)?.call?.venues?.['deribit']).toEqual({
+      delta: -0.12345679,
+      estimatedFees: { taker: 0.23456789 },
+    });
+  });
+
   it('returns null when nothing changed', () => {
     const prev = strike({ deribit: quote() });
     const next = strike({ deribit: quote() });
@@ -104,7 +119,11 @@ describe('diffEnrichedStrike', () => {
     const next = strike({ deribit: quote() });
     expect(diffEnrichedStrike(undefined, next)).toEqual({
       strike: 70_000,
-      call: { bestIv: 0.5, bestVenue: 'deribit', venues: { deribit: { ...quote(), replace: true } } },
+      call: {
+        bestIv: 0.5,
+        bestVenue: 'deribit',
+        venues: { deribit: { ...quote(), replace: true } },
+      },
       put: { bestIv: null, bestVenue: null },
     });
   });

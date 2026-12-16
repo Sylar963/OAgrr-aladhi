@@ -503,6 +503,26 @@ describe('useChainWs', () => {
     expect(hookResult.result.current.lastSeq).toBe(2);
   });
 
+  it('coalesces mobile updates without extending the 250 ms deadline', async () => {
+    const { hookResult, ws, subId } = await renderAndConnect();
+    const media = window.matchMedia;
+    window.matchMedia = () => ({ matches: true }) as MediaQueryList;
+    try {
+      await act(() => {
+        ws.pushMessage(snapshot(subId, 1));
+        ws.pushMessage(deltaMsg(subId, 2));
+      });
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      await act(() => { ws.pushMessage(deltaMsg(subId, 3)); });
+      await act(() => vi.advanceTimersByTimeAsync(49));
+      expect(hookResult.result.current.lastSeq).toBe(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(hookResult.result.current.lastSeq).toBe(3);
+    } finally {
+      window.matchMedia = media;
+    }
+  });
+
   it('updates cached strikes when only quote freshness changes', async () => {
     const { ws, subId } = await renderAndConnect();
 

@@ -18,7 +18,7 @@ import { ChainProjection } from './projection.js';
 import { VenueHealthManager } from './health.js';
 import { diffEnrichedStrikes } from './strike-diff.js';
 
-const PUSH_INTERVAL_MS = 500;
+const DEFAULT_PUSH_INTERVAL_MS = 500;
 const MAX_PENDING_DELTAS = 5_000;
 const GEX_DELTA_MIN_INTERVAL_MS = 2_000;
 const MISSED_SYMBOL_REBUILD_MIN_INTERVAL_MS = 10_000;
@@ -84,6 +84,7 @@ export interface ChainRuntimeListener {
 }
 
 export interface ChainRuntimeOptions {
+  pushIntervalMs?: 250 | 500;
   coordinator?: VenueSubscriptionCoordinator;
   venueHealth?: VenueHealthManager;
   log?: {
@@ -134,6 +135,7 @@ export function mergeEnrichedStrikes(
 }
 
 export class ChainRuntime {
+  private readonly pushIntervalMs: number;
   private readonly projection: ChainProjection;
   private readonly venueListener: VenueSubscriptionListener;
   private readonly handles: VenueSubscriptionHandle[] = [];
@@ -164,6 +166,7 @@ export class ChainRuntime {
     readonly request: WsSubscriptionRequest,
     options: ChainRuntimeOptions = {},
   ) {
+    this.pushIntervalMs = options.pushIntervalMs ?? DEFAULT_PUSH_INTERVAL_MS;
     this.activeRequest = request;
     this.projection = new ChainProjection(request.underlying, request.expiry, options.bookLookup);
     this.coordinator = options.coordinator ?? new VenueSubscriptionCoordinator();
@@ -407,7 +410,7 @@ export class ChainRuntime {
       if (this.pendingBySymbol.size > 0) {
         this.pushDelta();
       }
-    }, PUSH_INTERVAL_MS);
+    }, this.pushIntervalMs);
   }
 
   private pausePushTimer(): void {

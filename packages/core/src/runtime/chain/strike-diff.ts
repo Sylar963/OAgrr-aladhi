@@ -1,8 +1,4 @@
-import type {
-  EnrichedSideDiff,
-  EnrichedStrikeDiff,
-  VenueQuoteDiff,
-} from '@oggregator/protocol';
+import type { EnrichedSideDiff, EnrichedStrikeDiff, VenueQuoteDiff } from '@oggregator/protocol';
 import type { EnrichedChainResponse } from '../../core/enrichment.js';
 
 type EnrichedStrike = EnrichedChainResponse['strikes'][number];
@@ -28,8 +24,12 @@ function compactNumber<T>(value: T): T {
   return Number(value.toPrecision(8)) as T;
 }
 
-function isSameValue(before: unknown, after: unknown): boolean {
-  return before === after || compactNumber(before) === compactNumber(after);
+function sameRoundedValue(before: unknown, rounded: unknown): boolean {
+  if (before === rounded) return true;
+  if (typeof before !== 'number' || typeof rounded !== 'number') return false;
+  // Eight significant digits can shift a finite value by at most half a unit in its last place.
+  if (Math.abs(before - rounded) > Math.abs(before) * 1e-7) return false;
+  return compactNumber(before) === rounded;
 }
 
 // Returns the changed top-level keys, diffing one level into nested records (fees, execution).
@@ -41,20 +41,30 @@ function diffQuote(prev: PlainRecord, next: PlainRecord): PlainRecord | null | u
   for (const key of Object.keys(next)) {
     const before = prev[key];
     const after = next[key];
-    if (isSameValue(before, after)) continue;
+    if (before === after) continue;
 
     if (isPlainRecord(before) && isPlainRecord(after)) {
       if (hasRemovedKey(before, after)) return null;
       let nested: PlainRecord | undefined;
       for (const nestedKey of Object.keys(after)) {
-        if (!isSameValue(before[nestedKey], after[nestedKey])) {
-          (nested ??= {})[nestedKey] = compactNumber(after[nestedKey]);
+        if (before[nestedKey] === after[nestedKey]) continue;
+        const rounded = compactNumber(after[nestedKey]);
+        if (!sameRoundedValue(before[nestedKey], rounded)) {
+          nested ??= {};
+          nested[nestedKey] = rounded;
         }
       }
-      if (nested != null) (out ??= {})[key] = nested;
+      if (nested != null) {
+        out ??= {};
+        out[key] = nested;
+      }
       continue;
     }
-    (out ??= {})[key] = compactNumber(after);
+    const rounded = compactNumber(after);
+    if (!sameRoundedValue(before, rounded)) {
+      out ??= {};
+      out[key] = rounded;
+    }
   }
   return out;
 }
@@ -82,10 +92,14 @@ function diffSide(prev: EnrichedSide | undefined, next: EnrichedSide): EnrichedS
     if (before === quote) continue;
     const diff = before == null ? null : diffQuote(before, quote);
     if (diff === undefined) continue;
-    (venues ??= {})[venue] = (diff ?? { ...quote, replace: true }) as VenueQuoteDiff;
+    venues ??= {};
+    venues[venue] = (diff ?? { ...quote, replace: true }) as VenueQuoteDiff;
   }
   for (const venue of Object.keys(prevVenues)) {
-    if (prevVenues[venue] != null && nextVenues[venue] == null) (venues ??= {})[venue] = null;
+    if (prevVenues[venue] != null && nextVenues[venue] == null) {
+      venues ??= {};
+      venues[venue] = null;
+    }
   }
 
   if (venues != null) {

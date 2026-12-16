@@ -44,9 +44,7 @@ const SILENT_SOCKET_MS = 30_000;
 const SILENCE_CHECK_MS = 10_000;
 const PROBE_TIMEOUT_MS = 10_000;
 
-// Phones render every strike in the list, and the server pushes twice a second. Batching to one
-// render a second halves that work; a one-second-old quote isn't noticeable on a phone-sized list.
-const MOBILE_FLUSH_MS = 1_000;
+const MOBILE_FLUSH_MS = 250;
 
 const MAX_LIVE_CHAINS_PER_PAGE = 3;
 
@@ -202,7 +200,7 @@ type StatusMsg = Extract<ReturnType<typeof ServerWsMessageSchema.parse>, { type:
 
 // A subscription's first diff gets the full schema, which catches a client/server version mismatch.
 // Later diffs on it only get their envelope checked, because deep-validating thousands of quote
-// fields twice a second is the most expensive per-frame work on a phone.
+// fields on every update is the most expensive per-frame work on a phone.
 function parseServerMessage(
   json: unknown,
   verifiedDiffSubId: string | null,

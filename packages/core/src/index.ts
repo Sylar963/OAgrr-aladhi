@@ -650,3 +650,4 @@ export { assessBotMarket } from './core/bot-market.js';
 export { PublicDepthRuntime, normalizePublicDepth, type DepthContractContext } from './runtime/public-depth/runtime.js';
 export { PublicDepthError } from './feeds/shared/public-depth.js';
 export { reportedMacroHeadline } from './runtime/news/macro-figures.js';
+export * from './runtime/news/impact.js';

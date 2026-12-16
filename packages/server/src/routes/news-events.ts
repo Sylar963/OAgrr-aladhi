@@ -6,7 +6,7 @@ import {
 } from '@oggregator/protocol';
 import type { FastifyInstance } from 'fastify';
 import type { z } from 'zod';
-import { newsDelivery, newsService } from '../services.js';
+import { newsRelevance, newsDelivery, newsService } from '../services.js';
 import { protectWebSocket } from '../websocket-security.js';
 
 export async function newsEventsRoute(app: FastifyInstance) {
@@ -23,13 +23,11 @@ export async function newsEventsRoute(app: FastifyInstance) {
       });
     } catch (error) {
       if (!(error instanceof NewsCursorError)) throw error;
-      return reply
-        .code(409)
-        .send({
-          error: 'news_resync_required',
-          oldestCursor: error.oldestCursor,
-          latestCursor: newsDelivery.cursor,
-        });
+      return reply.code(409).send({
+        error: 'news_resync_required',
+        oldestCursor: error.oldestCursor,
+        latestCursor: newsDelivery.cursor,
+      });
     }
   });
 }
@@ -60,6 +58,15 @@ export async function wsNewsEventsRoute(app: FastifyInstance) {
         const page = newsDelivery.page(cursor, query.data.limit);
         const health = newsService?.getHealth() ?? null;
         if (page.events.length > 0) {
+          if (new URLSearchParams(req.url.split('?')[1]).get('alerts') === '1') {
+            for (const entry of page.events)
+              if (entry.revision > 1) newsRelevance.invalidate(entry.observation.id);
+            const annotated = newsRelevance.annotate(page.events.map((e) => e.observation));
+            page.events = page.events.map((entry, i) => {
+              const r = annotated[i]!.relevance;
+              return { ...entry, alertTier: r.repeat ? ('normal' as const) : r.tier };
+            });
+          }
           send({ type: 'events', page: { ...page, generatedAt: Date.now(), health } });
           cursor = page.nextCursor;
         } else if (Date.now() - lastHeartbeat >= 15_000) {

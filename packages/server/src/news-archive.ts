@@ -52,8 +52,14 @@ export interface NewsArchivePage {
 const PersistedNewsItemSchema = z
   .object({
     id: z.string().min(1),
-    publishedAt: z.string().datetime().transform((value) => new Date(value)),
-    ingestedAt: z.string().datetime().transform((value) => new Date(value)),
+    publishedAt: z
+      .string()
+      .datetime()
+      .transform((value) => new Date(value)),
+    ingestedAt: z
+      .string()
+      .datetime()
+      .transform((value) => new Date(value)),
     text: z.string(),
     url: z.string(),
     source: z.string(),
@@ -144,6 +150,7 @@ export class NewsArchive implements NewsArchiveSink {
     private readonly delegate: NewsStore,
     private readonly options: NewsArchiveOptions,
     private readonly log: DeferredLog,
+    private readonly impact?: { flush(store: NewsStore): Promise<void> },
   ) {
     this.now = options.now ?? Date.now;
     this.pendingPath = `${options.cachePath}.pending`;
@@ -269,7 +276,7 @@ export class NewsArchive implements NewsArchiveSink {
         this.cache = kept;
         rewriteJsonLines(this.options.cachePath, this.cache, encodeNewsItem);
       }
-      if (!this.delegate.enabled) return;
+      if (!this.delegate.enabled) return this.impact?.flush(this.delegate);
 
       const batch = [...this.pending];
       if (batch.length > 0) {
@@ -280,6 +287,7 @@ export class NewsArchive implements NewsArchiveSink {
       }
       await this.delegate.prune(new Date(this.now() - this.options.retentionMs));
       this.dbPages.clear();
+      await this.impact?.flush(this.delegate);
     } finally {
       this.flushing = false;
     }

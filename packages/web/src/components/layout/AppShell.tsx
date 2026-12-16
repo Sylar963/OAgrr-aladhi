@@ -1,3 +1,4 @@
+import { NewsAlerts } from '@features/news/NewsAlerts';
 import { SystemNotifications } from '@components/notifications';
 import { Onboarding } from '@components/onboarding';
 import { CommandPalette, ShortcutHelp } from '@components/ui';
@@ -118,6 +119,7 @@ export default function AppShell({ children, underlyings, tabs }: AppShellProps)
       <PaletteContext.Provider value={openPalette}>
         <div className={styles.shell}>
           <NewsTicker />
+          <NewsAlerts open={() => setActiveTab('news')} />
           <TopBar
             tabs={tabs}
             onOpenPalette={() => openPalette()}

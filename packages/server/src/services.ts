@@ -1,3 +1,4 @@
+import { NewsImpact } from './news-impact.js';
 import {
   BlockTradeRuntime,
   FlowOiRecorder,
@@ -115,7 +116,7 @@ export const publicDepthRuntime = new PublicDepthRuntime();
 // start on the first request.
 export const orderBookRuntime = process.env['ORDER_BOOK'] === '0' ? null : new OrderBookRuntime();
 export const spotService = new SpotRuntime();
-export const perpTickerService = new PerpTickerRuntime();
+export const perpTickerService = new PerpTickerRuntime({ maxAgeMs: 750 });
 export const perpCandleService = new PerpCandleRuntime();
 export const spotCandleService = new SpotCandleService();
 export const aggregatedSpotRuntime = new AggregatedSpotRuntime();
@@ -439,6 +440,7 @@ export const breakEvenService = new BreakEvenService({
   },
 });
 
+export const newsImpact = new NewsImpact();
 export const newsArchive = createNewsArchive(databaseUrl);
 export const newsDelivery = createNewsDeliveryJournal();
 export const newsPins = new NewsPinStore(
@@ -769,6 +771,7 @@ export async function bootstrapServices(log: FastifyBaseLogger) {
   newsService = createNewsRuntimeFromEnv(process.env, log, newsArchive, newsDelivery);
   if (newsService) {
     try {
+      newsImpact.start(perpTickerService, newsDelivery, newsRelevance);
       await newsService.start();
       serviceHealth.news = true;
       log.info('news service started');
@@ -795,6 +798,7 @@ export async function disposeServiceStores(): Promise<void> {
   regimeService.dispose();
   gexWallHistoryService.dispose();
   breakEvenService.dispose();
+  newsImpact.stop();
   newsService?.dispose();
   disposeSettlementJob();
   await flowOiStore.dispose();
@@ -886,6 +890,7 @@ function createNewsArchive(connectionString: string | undefined): NewsArchive {
       flushOnDispose: parseBoolean(process.env['NEWS_DB_FLUSH_ON_DISPOSE']),
     },
     console,
+    newsImpact,
   );
 }
 

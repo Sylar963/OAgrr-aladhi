@@ -15,6 +15,7 @@ export const NewsObservationSchema = z.object({
 export type NewsObservation = z.infer<typeof NewsObservationSchema>;
 
 export const NewsDeliveryEventSchema = z.object({
+  alertTier: z.enum(['critical', 'watch', 'normal']).optional(),
   cursor: z.string().regex(/^[a-f0-9-]+:[0-9]+$/),
   sequence: z.number().int().positive(),
   receivedAt: z.number().int().nonnegative(),
@@ -80,3 +81,31 @@ export const NewsStreamMessageSchema = z.discriminatedUnion('type', [
     latestCursor: z.string(),
   }),
 ]);
+
+export const ImpactEventSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  topic: z.string(),
+  published: z.number(),
+  detected: z.number(),
+  samples: z.record(z.record(z.number())),
+  times: z.record(z.number()),
+});
+export type ImpactEvent = z.infer<typeof ImpactEventSchema>;
+export const ImpactResponseSchema = z.object({
+  events: z.array(
+    ImpactEventSchema.omit({ samples: true, times: true }).extend({ peak: z.number().nullable() }),
+  ),
+  selected: ImpactEventSchema.nullable(),
+  sectors: z.record(z.string()),
+  fresh: z.number(),
+  windows: z.array(z.number()),
+  history: z.record(
+    z.object({
+      count: z.number(),
+      median: z.number(),
+      negative: z.number(),
+      delay: z.number().nullable(),
+    }),
+  ),
+});

@@ -156,7 +156,10 @@ function normalizeTerm(raw: string): string {
 
 export function keyTerms(text: string): Set<string> {
   const out = new Set<string>();
-  for (const raw of text.toLowerCase().replace(URL_RE, ' ').split(/[^a-z0-9$%.]+/)) {
+  for (const raw of text
+    .toLowerCase()
+    .replace(URL_RE, ' ')
+    .split(/[^a-z0-9$%.]+/)) {
     const term = normalizeTerm(raw);
     if (term.length === 0 || STOPWORDS.has(term)) continue;
     if (term.length < 3 && !/\d/.test(term)) continue;
@@ -178,7 +181,9 @@ function isShouting(text: string): boolean {
   return letters.replace(/[^A-Z]/g, '').length / letters.length >= 0.8;
 }
 
-export function headlineFeatures(item: Pick<ScorableHeadline, 'text' | 'handle'>): HeadlineFeatures {
+export function headlineFeatures(
+  item: Pick<ScorableHeadline, 'text' | 'handle'>,
+): HeadlineFeatures {
   const text = item.text.replace(URL_RE, ' ');
   const weights: number[] = [];
   const tags: string[] = [];
@@ -312,6 +317,11 @@ export class NewsRelevanceEngine {
   private scoredVersion = -1;
 
   constructor(private readonly options: NewsRelevanceEngineOptions) {}
+
+  invalidate(id: string) {
+    this.features.delete(id);
+    this.scores.delete(id);
+  }
 
   annotate<T extends ScorableHeadline>(items: readonly T[]): (T & { relevance: NewsRelevance })[] {
     const version = this.options.pinsVersion();

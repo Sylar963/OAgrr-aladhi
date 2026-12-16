@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { verifyClerkToken } from '../clerk-verifier.js';
 import { decodeNewsCursor, NEWS_WINDOWS } from '../news-archive.js';
 import type { NewsItem } from '../news-service.js';
-import { newsArchive, newsPins, newsRelevance, newsService } from '../services.js';
+import { newsImpact, newsArchive, newsPins, newsRelevance, newsService } from '../services.js';
 import { authDevBypassActive, bearerToken } from '../user-service.js';
 
 const ArchiveQuerySchema = z.object({
@@ -73,6 +73,13 @@ export async function newsRoute(app: FastifyInstance) {
     return { count: items.length, items: newsRelevance.annotate(items) };
   });
 
+  app.get('/news/impact', async (req, reply) => {
+    const result = z
+      .object({ id: z.string().max(256).optional(), flags: z.literal('1').optional() })
+      .safeParse(req.query);
+    if (!result.success) return reply.code(400).send({ error: 'invalid_id' });
+    return newsImpact.report(result.data.id, !!result.data.flags);
+  });
   app.get('/news/archive', async (req, reply) => {
     const parsed = ArchiveQuerySchema.safeParse(req.query);
     if (!parsed.success) {

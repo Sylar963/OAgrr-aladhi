@@ -11,6 +11,10 @@ vi.mock('../services.js', () => ({
     return state.journal;
   },
   newsService: null,
+  newsRelevance: {
+    annotate: (items: unknown[]) =>
+      items.map(() => ({ relevance: { tier: 'watch', repeat: false } })),
+  },
 }));
 import { newsEventsRoute, wsNewsEventsRoute } from './news-events.js';
 
@@ -56,7 +60,7 @@ describe('external bot news delivery', () => {
     expect((await app.inject('/news/events?limit=1.5')).statusCode).toBe(400);
   });
 
-  it('replays missed events over a public websocket with the same cursors', async () => {
+  it.each([false, true])('replays with stable cursors and alerts=%s', async (alerts) => {
     const { app, journal } = setup();
     const cursor = journal.cursor;
     record(journal, 'a', 1);
@@ -64,7 +68,7 @@ describe('external bot news delivery', () => {
     await app.register(wsNewsEventsRoute);
     const address = await app.listen({ host: '127.0.0.1', port: 0 });
     const socket = new WebSocket(
-      `${address.replace('http', 'ws')}/ws/news?after=${encodeURIComponent(cursor)}`,
+      `${address.replace('http', 'ws')}/ws/news?alerts=${Number(alerts)}&after=${encodeURIComponent(cursor)}`,
     );
     const messages = await new Promise<unknown[]>((resolve, reject) => {
       const received: unknown[] = [];
@@ -81,7 +85,7 @@ describe('external bot news delivery', () => {
     expect(messages[0]).toMatchObject({ type: 'subscribed', cursor });
     expect(messages[1]).toMatchObject({
       type: 'events',
-      page: { events: [{ cursor: journal.cursor }] },
+      page: { events: [{ cursor: journal.cursor, ...(alerts ? { alertTier: 'watch' } : {}) }] },
     });
     await new Promise<void>((resolve) => {
       socket.once('close', () => resolve());

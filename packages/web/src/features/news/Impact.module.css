@@ -1,0 +1,126 @@
+.settings,
+.panel,
+.stack {
+  font: 12px var(--font-mono);
+  color: var(--text-primary);
+}
+.settings {
+  position: relative;
+  cursor: pointer;
+}
+.settings div,
+.stack section {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  padding: 16px;
+  border-radius: 8px;
+  box-shadow: 0 10px 32px #0005;
+}
+.settings div {
+  position: absolute;
+  top: 24px;
+  left: 0;
+  z-index: 40;
+  width: 228px;
+}
+.settings label {
+  display: flex;
+  gap: 8px;
+  padding: 7px;
+  cursor: pointer;
+}
+.stack {
+  position: fixed;
+  top: 52px;
+  right: 16px;
+  width: min(380px, 92vw);
+  z-index: 9999;
+  pointer-events: none;
+  max-height: 80vh;
+  overflow: auto;
+}
+.stack section {
+  pointer-events: auto;
+  margin-bottom: 8px;
+  border-left: 4px solid var(--accent-news);
+  --accent-news: #efbd43;
+}
+.stack section[data-tier="critical"] {
+  --accent-news: #ff5064;
+}
+.stack strong {
+  color: var(--accent-news);
+  text-transform: uppercase;
+}
+.stack p,
+.panel h3 {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  margin: 12px 0;
+}
+.stack button,
+.flag {
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+  border: 0;
+}
+.stack button:first-child {
+  float: right;
+  font-size: 18px;
+}
+.flag {
+  color: #93abbf;
+  font-size: 16px;
+}
+.flag[data-strong="true"] {
+  color: #36cdce;
+}
+.panel {
+  padding: 18px;
+  overflow: auto;
+  line-height: 1.6;
+}
+.panel p {
+  color: var(--text-secondary);
+}
+.panel select {
+  display: block;
+  width: min(100%, 850px);
+  padding: 9px;
+  margin: 12px 0;
+  background: var(--bg-elevated);
+  color: inherit;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+}
+.grid {
+  overflow: auto;
+  max-height: 55vh;
+  margin-top: 12px;
+}
+.grid table {
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.grid td,
+.grid th {
+  text-align: right;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.grid th {
+  position: sticky;
+  left: 0;
+  text-align: left;
+  background: var(--bg-elevated);
+}
+.grid thead th {
+  top: 0;
+  left: auto;
+  z-index: 1;
+}
+.grid tr:hover {
+  background: var(--bg-hover);
+}

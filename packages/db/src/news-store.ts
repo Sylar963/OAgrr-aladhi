@@ -27,6 +27,7 @@ export interface NewsPageQuery {
 }
 
 export interface NewsStore {
+  writeImpact?(rows: { id: string; detected: number }[]): Promise<void>;
   readonly enabled: boolean;
   writeMany(rows: PersistedNewsItem[]): Promise<void>;
   loadPage(query: NewsPageQuery): Promise<PersistedNewsItem[]>;
@@ -50,6 +51,17 @@ export class PostgresNewsStore implements NewsStore {
   readonly enabled = true;
 
   constructor(private readonly pool: Pool) {}
+  async writeImpact(rows: { id: string; detected: number }[]): Promise<void> {
+    for (let i = 0; i < rows.length; i += 100) {
+      await this.pool.query(
+        `INSERT INTO news_impact(id, detected_at, payload)
+      SELECT v->>'id',to_timestamp((v->>'detected')::double precision / 1000),v
+      FROM jsonb_array_elements($1::jsonb) AS v
+      ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload`,
+        [JSON.stringify(rows.slice(i, i + 100))],
+      );
+    }
+  }
 
   static fromConnectionString(connectionString: string): PostgresNewsStore {
     return new PostgresNewsStore(createPgPool({ connectionString }));

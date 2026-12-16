@@ -1,3 +1,5 @@
+import { AlertSettings } from './NewsAlerts';
+import { ImpactContext, ImpactFlag, ImpactPanel, useImpact } from './Impact';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Spinner } from '@components/ui';
@@ -313,6 +315,7 @@ function NewsCard({ item, now, pins }: { item: ArchivedNewsItem; now: number; pi
           {headlineLabel(item)}
         </span>
         <span className={styles.cardMarkers}>
+          <ImpactFlag id={item.id} />
           <RelevanceMarker item={item} />
           {fresh && <span className={styles.freshPill}>{t('fresh')}</span>}
         </span>
@@ -362,6 +365,7 @@ function NewsRow({ item, now, pins }: { item: ArchivedNewsItem; now: number; pin
       </time>
       <span className={styles.rowTag} title={relevanceTitle(item, t)}>
         {headlineLabel(item)}
+        <ImpactFlag id={item.id} />
         <RelevanceMarker item={item} />
       </span>
       <div className={styles.rowBody}>
@@ -464,6 +468,8 @@ function PinnedBar({ pins, control, now }: { pins: NewsPin[]; control: PinContro
 
 export default function NewsView() {
   const t = useT(messages);
+  const [impact, setImpact] = useState<string | null>(null);
+  const report = useImpact(impact);
   const [range, setRange] = useState<NewsWindow>('latest');
   const [layout, setLayout] = useState<Layout>(readLayout);
   const now = useNow(NOW_TICK_MS);
@@ -512,7 +518,7 @@ export default function NewsView() {
     );
     io.observe(target);
     return () => io.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage, items.length]);
+  }, [impact, hasNextPage, isFetchingNextPage, fetchNextPage, items.length]);
 
   function selectWindow(next: NewsWindow) {
     setRange(next);
@@ -527,100 +533,123 @@ export default function NewsView() {
   return (
     <div className={styles.view}>
       <header className={styles.toolbar}>
-        <div className={styles.windows} role="tablist" aria-label={t('timeWindow')}>
-          {NEWS_WINDOWS.map((w) => (
-            <button
-              key={w.id}
-              type="button"
-              role="tab"
-              aria-selected={range === w.id}
-              className={styles.windowBtn}
-              data-active={range === w.id}
-              onClick={() => selectWindow(w.id)}
-            >
-              {w.id === 'latest' ? t('latest') : w.label}
-            </button>
-          ))}
-        </div>
+        <AlertSettings />
+        <button
+          className={styles.windowBtn}
+          data-active={impact !== null}
+          onClick={() => setImpact(impact === null ? '' : null)}
+        >
+          {impact === null ? 'Impact' : '← Headlines'}
+        </button>
+        {impact === null && (
+          <>
+            <div className={styles.windows} role="tablist" aria-label={t('timeWindow')}>
+              {NEWS_WINDOWS.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={range === w.id}
+                  className={styles.windowBtn}
+                  data-active={range === w.id}
+                  onClick={() => selectWindow(w.id)}
+                >
+                  {w.id === 'latest' ? t('latest') : w.label}
+                </button>
+              ))}
+            </div>
 
-        <div className={styles.status}>
-          <span className={styles.liveDot} aria-hidden="true" />
-          {items.length > 0
-            ? t('headlinesCount', { n: `${items.length}${hasNextPage ? '+' : ''}` })
-            : t('liveArchive')}
-        </div>
+            <div className={styles.status}>
+              <span className={styles.liveDot} aria-hidden="true" />
+              {items.length > 0
+                ? t('headlinesCount', { n: `${items.length}${hasNextPage ? '+' : ''}` })
+                : t('liveArchive')}
+            </div>
 
-        <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.topBtn}
-            onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
-          >
-            {t('top')} <span aria-hidden="true">⤒</span>
-          </button>
-          <div className={styles.layoutToggle} role="group" aria-label={t('layout')}>
-            <button
-              type="button"
-              className={styles.layoutBtn}
-              data-active={layout === 'grid'}
-              aria-pressed={layout === 'grid'}
-              aria-label={t('cardGrid')}
-              onClick={() => selectLayout('grid')}
-            >
-              <GridIcon />
-            </button>
-            <button
-              type="button"
-              className={styles.layoutBtn}
-              data-active={layout === 'list'}
-              aria-pressed={layout === 'list'}
-              aria-label={t('list')}
-              onClick={() => selectLayout('list')}
-            >
-              <ListIcon />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <PinnedBar pins={pins} control={pinControl} now={now} />
-      {pinMutation.error && (
-        <div className={styles.pinError} role="alert">
-          {pinMutation.error.message}
-        </div>
-      )}
-
-      <div ref={scrollRef} className={styles.scroll}>
-        {isPending ? (
-          <div className={styles.center}>
-            <Spinner size="lg" label={t('loading')} />
-          </div>
-        ) : error && items.length === 0 ? (
-          <div className={styles.center}>{t('loadError')}</div>
-        ) : items.length === 0 ? (
-          <div className={styles.center}>{t('empty')}</div>
-        ) : layout === 'grid' ? (
-          <div className={styles.grid}>
-            {items.map((item) => (
-              <NewsCard key={item.id} item={item} now={now} pins={pinControl} />
-            ))}
-          </div>
-        ) : (
-          <NewsList items={items} now={now} pins={pinControl} />
+            <div className={styles.actions}>
+              <button
+                type="button"
+                className={styles.topBtn}
+                onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+              >
+                {t('top')} <span aria-hidden="true">⤒</span>
+              </button>
+              <div className={styles.layoutToggle} role="group" aria-label={t('layout')}>
+                <button
+                  type="button"
+                  className={styles.layoutBtn}
+                  data-active={layout === 'grid'}
+                  aria-pressed={layout === 'grid'}
+                  aria-label={t('cardGrid')}
+                  onClick={() => selectLayout('grid')}
+                >
+                  <GridIcon />
+                </button>
+                <button
+                  type="button"
+                  className={styles.layoutBtn}
+                  data-active={layout === 'list'}
+                  aria-pressed={layout === 'list'}
+                  aria-label={t('list')}
+                  onClick={() => selectLayout('list')}
+                >
+                  <ListIcon />
+                </button>
+              </div>
+            </div>
+          </>
         )}
+      </header>
+      {impact !== null ? (
+        report.data ? (
+          <ImpactPanel report={report.data} select={setImpact} />
+        ) : (
+          <p>{report.error ? 'Impact unavailable' : 'Loading…'}</p>
+        )
+      ) : (
+        <ImpactContext.Provider value={{ events: report.data?.events ?? [], open: setImpact }}>
+          <PinnedBar pins={pins} control={pinControl} now={now} />
+          {pinMutation.error && (
+            <div className={styles.pinError} role="alert">
+              {pinMutation.error.message}
+            </div>
+          )}
 
-        <div ref={sentinelRef} className={styles.footer}>
-          {isFetchingNextPage && <Spinner size="sm" />}
-          {hasNextPage && !isFetchingNextPage && (
-            <button type="button" className={styles.moreBtn} onClick={() => void fetchNextPage()}>
-              {t('loadMore')}
-            </button>
-          )}
-          {!hasNextPage && items.length > 0 && (
-            <span className={styles.end}>{t('end')}</span>
-          )}
-        </div>
-      </div>
+          <div ref={scrollRef} className={styles.scroll}>
+            {isPending ? (
+              <div className={styles.center}>
+                <Spinner size="lg" label={t('loading')} />
+              </div>
+            ) : error && items.length === 0 ? (
+              <div className={styles.center}>{t('loadError')}</div>
+            ) : items.length === 0 ? (
+              <div className={styles.center}>{t('empty')}</div>
+            ) : layout === 'grid' ? (
+              <div className={styles.grid}>
+                {items.map((item) => (
+                  <NewsCard key={item.id} item={item} now={now} pins={pinControl} />
+                ))}
+              </div>
+            ) : (
+              <NewsList items={items} now={now} pins={pinControl} />
+            )}
+
+            <div ref={sentinelRef} className={styles.footer}>
+              {isFetchingNextPage && <Spinner size="sm" />}
+              {hasNextPage && !isFetchingNextPage && (
+                <button
+                  type="button"
+                  className={styles.moreBtn}
+                  onClick={() => void fetchNextPage()}
+                >
+                  {t('loadMore')}
+                </button>
+              )}
+              {!hasNextPage && items.length > 0 && <span className={styles.end}>{t('end')}</span>}
+            </div>
+          </div>
+        </ImpactContext.Provider>
+      )}{' '}
     </div>
   );
 }

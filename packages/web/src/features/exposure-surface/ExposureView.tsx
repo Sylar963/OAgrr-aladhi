@@ -1,8 +1,9 @@
+import { nodePaths } from './nodePaths';
 import { useSpotBars } from '@hooks/useLiveSpotOverlay';
 import { VENUE_IDS } from '@oggregator/protocol';
 import ExposurePanels, { rangeAt } from './ExposurePanels';
 import { Replay, type Selection } from './Replay';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchJson } from '@lib/http';
 import { ExposureResponseSchema, type ExposureResponse } from '@oggregator/protocol';
@@ -47,6 +48,7 @@ function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locke
   const ref = useRef<HTMLCanvasElement>(null);
   const { columns, prices, observedAt } = data;
   const gamma = metric === 'gamma';
+  const paths = useMemo(() => (nodes ? nodePaths(data, metric) : []), [data, metric, nodes]);
   const max = Math.max(
     0,
     ...(locked ?? data).columns.flatMap((c) =>
@@ -101,16 +103,44 @@ function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locke
         const last = x(columns.at(-2)?.time ?? observedAt);
         ctx.clearRect((w * (last + 1)) / 2, 0, w, h);
       }
-      if (nodes)
-        for (const col of columns) {
-          const n = col.nodes?.[metric];
-          if (!n || col.underResolved) continue;
-          ctx.fillStyle = '#fff';
-          for (const p of n.crossings) ctx.fillRect(x(col.time) * w - 1, y(p) * h - 1, 2.4, 2.4);
-          ctx.fillStyle = '#f6d69d';
-          for (const p of [...n.peaks, ...n.troughs])
-            ctx.fillRect(x(col.time) * w - 1, y(p) * h - 1, 2, 2);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      for (const { kind, points } of paths) {
+        const first = points[0]!;
+        ctx.beginPath();
+        ctx.moveTo(x(first.time) * w, y(first.price) * h);
+        for (let i = 1; i < points.length; i++) {
+          const a = points[i - 1]!,
+            b = points[i]!;
+          const delta = b.price - a.price;
+          const before = a.price - (points[i - 2]?.price ?? a.price - delta);
+          const after = (points[i + 1]?.price ?? b.price + delta) - b.price;
+          const tangent = (d: number) => (d * delta > 0 ? (2 * d * delta) / (d + delta) : 0);
+          const dt = (b.time - a.time) / 3;
+          ctx.bezierCurveTo(
+            x(a.time + dt) * w,
+            y(a.price + tangent(before) / 3) * h,
+            x(b.time - dt) * w,
+            y(b.price - tangent(after) / 3) * h,
+            x(b.time) * w,
+            y(b.price) * h,
+          );
         }
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = '#07121c88';
+        ctx.stroke();
+        ctx.lineWidth = kind === 'crossings' ? 0.9 : 1.35;
+        ctx.strokeStyle =
+          kind === 'crossings'
+            ? '#e5f1ffad'
+            : kind === 'peaks'
+              ? '#ffd16e'
+              : gamma
+                ? '#6dffbc'
+                : '#73eaff';
+        ctx.stroke();
+      }
+      ctx.lineWidth = 1;
       ctx.strokeStyle = '#e2edffaf';
       ctx.setLineDash([6, 5]);
       for (const side of [0, 1] as const) {
@@ -158,7 +188,7 @@ function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locke
     observer.observe(canvas);
     draw();
     return () => observer.disconnect();
-  }, [data, metric, bars, low, high, nodes, max]);
+  }, [data, metric, bars, low, high, paths, max]);
   return (
     <section className={s.plot} data-metric={metric}>
       <header>
@@ -337,7 +367,7 @@ export default function ExposureView() {
         <option value="gross">Gross OI</option>
       </select>
       <button aria-pressed={nodes} onClick={() => setNodes(!nodes)}>
-        Nodes
+        Node lines
       </button>
       <button aria-label="Pan down" onClick={() => setCenter(Math.max(zoom, center - zoom / 2))}>
         ↓
@@ -538,7 +568,9 @@ export default function ExposureView() {
           <div className={s.info}>
             Left · {replay ? 'recorded exposure and ' : ''}1m spot candles　|　Right · scenarios
             with fixed IV and positions.{' '}
-            {nodes && !gross ? 'White dots mark zero crossings. Gold marks extrema. ' : ''}
+            {nodes && !gross
+              ? 'White curves mark zero crossings. Gold marks peaks. Green and cyan mark Gamma and Charm troughs. '
+              : ''}
             {columns.some((c) => c.underResolved)
               ? 'Narrow peaks may be missed near expiry. Nodes hidden there. '
               : ''}

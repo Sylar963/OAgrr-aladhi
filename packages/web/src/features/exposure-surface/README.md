@@ -13,7 +13,7 @@ Live defaults to all venues. Select one venue to inspect its contribution. The s
 
 ## Reading the display
 
-The left 30% shows one-minute BTC spot candles from the shared spot feed. The divider marks the frame timestamp. Only the right side is projected. Each chart has a separate absolute maximum for the visible price window and uses square-root intensity. Gamma uses red for negative and green for positive. Charm uses cyan for negative and amber for positive. White dots are sign changes and gold dots mark strict local extrema. Narrow unresolved peaks suppress those markers.
+The left 30% shows one-minute BTC spot candles from the shared spot feed. The divider marks the frame timestamp. Only the right side is projected. Each chart has a separate absolute maximum for the visible price window and uses square-root intensity. Gamma uses red for negative and green for positive. Charm uses cyan for negative and amber for positive. White lines track sign changes. Gold tracks local peaks, green tracks Gamma troughs and cyan tracks Charm troughs. Curves join mutually nearest levels of the same kind less than 1.5 price rows apart in adjacent five-minute samples. Extrema use a three-point quadratic fit for display. Missing or unresolved columns break the curves. The dashed implied range is separate.
 
 Move over a projection or focus the grid and use arrow keys to inspect a cell. Zoom and pan adjust the visible price range on both panels. They leave the underlying grid spacing unchanged. The center histogram reports BTC-equivalent position by strike. The projected readout uses scenario price, which can differ from a listed strike.
 

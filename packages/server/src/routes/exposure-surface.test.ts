@@ -23,7 +23,7 @@ it('coalesces requests, isolates models and rolls the nearest expiry without a D
   vi.setSystemTime(expiryTs - 5000);
   fetchOptionChain.mockImplementation(async ({ expiry }: { expiry: string }, venue: string) => {
     if (venue === 'bybit') throw new Error('offline');
-    return {
+    const chain = {
       venue,
       underlying: 'BTC',
       expiry,
@@ -48,6 +48,17 @@ it('coalesces requests, isolates models and rolls the nearest expiry without a D
         },
       },
     };
+    if (venue !== 'okx') return chain;
+    const c = chain.contracts.c;
+    const empty = {
+      ...c,
+      symbol: 'put',
+      exchangeSymbol: 'put',
+      right: 'put',
+      greeks: { markIv: null },
+      quote: { timestamp: 0, indexPriceUsd: null, underlyingPriceUsd: null, openInterest: null },
+    };
+    return { ...chain, contracts: { c, empty } };
   });
   const trades = vi.fn(() => []);
   const source = new ExposureSource(trades);
@@ -59,6 +70,9 @@ it('coalesces requests, isolates models and rolls the nearest expiry without a D
     const replies = await Promise.all(Array.from({ length: 10 }, () => get('conventional')));
     const data = ExposureResponseSchema.parse(replies[0]!.json());
     expect(data.positions[0]?.btc).toBe(4);
+    expect(data.coverage?.find((c) => c.venue === 'okx')).toMatchObject({
+      total: 2, usable: 1, stale: 1, status: 'included',
+    });
     expect(data.coverage?.filter((c) => c.status === 'included').map((c) => c.venue)).toEqual([
       'deribit',
       'okx',

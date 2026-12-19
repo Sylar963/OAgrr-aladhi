@@ -16,7 +16,7 @@ export function captureExposure(chain: VenueOptionChain, lookup: BookLookup, obs
         expiryTs: c.expiryTs ?? Date.parse(c.expiry + 'T08:00:00Z'),
         expiryEstimated: c.expiryTs == null,
         contractSize: c.contractSize,
-        quoteTs: q.timestamp,
+        quoteTs: q.timestamp === 0 ? null : q.timestamp,
         spot: q.indexPriceUsd,
         forward: q.underlyingPriceUsd,
         markIv: c.greeks.markIv,

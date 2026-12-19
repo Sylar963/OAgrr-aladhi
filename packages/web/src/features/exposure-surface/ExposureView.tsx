@@ -1,3 +1,4 @@
+import { describePaths, labelPositions, type NodeDetail } from './nodeLabels';
 import { useExposureCandles } from './useExposureCandles';
 import { impliedRange, priceChannel, type StreamBar } from './displayData';
 import { nodePaths, nodeColor } from './nodePaths';
@@ -43,6 +44,7 @@ type Props = {
   row: number;
   inspect: (i: number, r: number) => void;
   nodes: boolean;
+  threshold: number;
   showRange: boolean;
   showZeros: boolean;
   range: ReturnType<typeof impliedRange>;
@@ -61,6 +63,7 @@ function Plot({
   row,
   inspect,
   nodes,
+  threshold,
   locked,
   showRange,
   showZeros,
@@ -71,7 +74,18 @@ function Plot({
   const ref = useRef<HTMLCanvasElement>(null);
   const { columns, prices, observedAt } = data;
   const gamma = metric === 'gamma';
-  const paths = useMemo(() => (nodes ? nodePaths(data, metric) : []), [data, metric, nodes]);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [hover, setHover] = useState<NodeDetail | null>(null);
+  const paths = useMemo(
+    () =>
+      nodes
+        ? describePaths(data, metric, nodePaths(data, metric)).filter((p) =>
+            p.kind === 'crossings' ? showZeros : p.strength >= threshold,
+          )
+        : [],
+    [data, metric, nodes, threshold, showZeros],
+  );
+  useEffect(() => setHover(null), [paths, low, high]);
   const max = Math.max(
     0,
     ...(locked ?? data).columns.flatMap((c) =>
@@ -91,6 +105,7 @@ function Plot({
       const w = canvas.clientWidth,
         h = canvas.clientHeight;
       if (!w || !h) return;
+      setSize((old) => (old.w === w && old.h === h ? old : { w, h }));
       const dpr = window.devicePixelRatio || 1;
       canvas.width = w * dpr;
       canvas.height = h * dpr;
@@ -269,6 +284,25 @@ function Plot({
     divider,
     spot,
   ]);
+  const labels = size.h
+    ? labelPositions(
+        paths.flatMap((path) => {
+          if (path.kind === 'crossings') return [];
+          const point = [...path.points].reverse().find((p) => y(p.price) >= 0 && y(p.price) <= 1);
+          if (!point) return [];
+          const py = y(point.price) * size.h;
+          return py < 0 || py > size.h ? [] : [{ ...point, x: x(point.time) * size.w, y: py }];
+        }),
+        size.h,
+        [...(showRange && range ? range : []), ...(spot ? [spot] : [])].map(
+          (price) => y(price) * size.h,
+        ),
+      )
+    : [];
+  const dollar = (p: number) => '$' + Math.round(p).toLocaleString('en-US');
+  const title = (p: NodeDetail) =>
+    (gamma ? 'Gamma ' : 'Charm ') +
+    (p.kind === 'peaks' ? 'peak' : p.kind === 'troughs' ? 'trough' : 'zero crossing');
   return (
     <section className={s.plot} data-metric={metric}>
       <header>
@@ -278,9 +312,14 @@ function Plot({
       </header>
       <div
         className={s.field}
+        onPointerLeave={() => setHover(null)}
         onPointerMove={(e) => {
+          if (e.target !== ref.current) return;
           const r = e.currentTarget.getBoundingClientRect();
-          if (e.clientX - r.left < r.width * divider) return;
+          if (e.clientX - r.left < r.width * divider) {
+            setHover(null);
+            return;
+          }
           const time =
             observedAt +
             clamp(((e.clientX - r.left) / r.width - divider) / (1 - divider), 1) *
@@ -289,6 +328,18 @@ function Plot({
           columns.forEach((c, i) => {
             if (Math.abs(c.time - time) < Math.abs(columns[nearest]!.time - time)) nearest = i;
           });
+          let hit: NodeDetail | null = null;
+          let distance = 10;
+          for (const path of paths) {
+            const point = path.points.find((p) => p.time === columns[nearest]!.time);
+            if (!point) continue;
+            const d = Math.abs(y(point.price) * r.height - (e.clientY - r.top));
+            if (d < distance) {
+              hit = point;
+              distance = d;
+            }
+          }
+          setHover(hit);
           inspect(
             nearest,
             low +
@@ -297,6 +348,44 @@ function Plot({
         }}
       >
         <canvas ref={ref} />
+        {labels.map((p) => (
+          <button
+            type="button"
+            className={s.nodeTag}
+            key={p.name + p.price + '-' + p.time}
+            style={{ left: Math.max(86, p.x), top: p.top, color: p.color }}
+            aria-label={title(p) + ' ' + dollar(p.price) + ' at ' + clock(p.time) + ' UTC'}
+            onFocus={() => setHover(p)}
+            onBlur={() => setHover(null)}
+            onPointerEnter={() => setHover(p)}
+            onClick={() => setHover(p)}
+          >
+            {p.name} {dollar(p.price)}
+          </button>
+        ))}
+        {hover && (
+          <div
+            role="tooltip"
+            className={s.nodeTip}
+            style={{
+              color: hover.color,
+              left: clamp(x(hover.time) * size.w - 100, Math.max(0, size.w - 210)),
+              top:
+                y(hover.price) * size.h > 95
+                  ? y(hover.price) * size.h - 91
+                  : y(hover.price) * size.h + 18,
+            }}
+          >
+            {hover.name} · {title(hover)}
+            <span>
+              {dollar(hover.price)} ·{' '}
+              {new Date(hover.time).toISOString().slice(5, 16).replace('T', ' ')} UTC
+            </span>
+            <span>
+              ≈ {fmt(hover.value)} {gamma ? 'USD / 1%' : 'BTC / h'}
+            </span>
+          </div>
+        )}
         {!bars.length && <small>Spot unavailable</small>}
         <div className={s.vertical} style={{ left: x(columns[index]!.time) * 100 + '%' }} />
         <div className={s.horizontal} style={{ top: ((high - row) / (high - low)) * 100 + '%' }} />
@@ -351,6 +440,7 @@ export default function ExposureView() {
   const [metric, setMetric] = useState<Metric>('gamma');
   const [showRange, setShowRange] = useState(true);
   const [showZeros, setShowZeros] = useState(false);
+  const [threshold, setThreshold] = useState(0.01);
   const [nodes, setNodes] = useState(true);
 
   const [selected, setSelected] = useState<Selection | null>(null);
@@ -485,6 +575,19 @@ export default function ExposureView() {
       <button aria-pressed={nodes} onClick={() => setNodes(!nodes)}>
         Node lines
       </button>
+      {nodes && model !== 'gross' && (
+        <select
+          aria-label="Minimum node prominence"
+          title="Keep a curve when its peak or trough stands out by this fraction of the largest absolute exposure in a time slice."
+          value={threshold}
+          onChange={(e) => setThreshold(Number(e.target.value))}
+        >
+          <option value={0}>All nodes</option>
+          <option value={0.01}>Min prominence 1%</option>
+          <option value={0.05}>Min prominence 5%</option>
+          <option value={0.1}>Min prominence 10%</option>
+        </select>
+      )}
       <button aria-pressed={showRange} onClick={() => setShowRange(!showRange)}>
         ±1σ channel
       </button>
@@ -559,6 +662,7 @@ export default function ExposureView() {
     index,
     row,
     inspect,
+    threshold,
     nodes,
   };
   const peak = Math.max(Number.EPSILON, ...data.positions.map((p) => Math.abs(p.btc)));
@@ -614,6 +718,23 @@ export default function ExposureView() {
         <p>Exposure unavailable for this model. Check quote coverage or select Gross OI.</p>
       ) : (
         <>
+          {nodes && !gross && (
+            <div className={s.nodeKey}>
+              <span>
+                <b style={{ color: nodeColor('gamma', 'peaks') }}>G+</b> Gamma peak
+              </span>
+              <span>
+                <b style={{ color: nodeColor('gamma', 'troughs') }}>G−</b> Gamma trough
+              </span>
+              <span>
+                <b style={{ color: nodeColor('charm', 'peaks') }}>C+</b> Charm peak
+              </span>
+              <span>
+                <b style={{ color: nodeColor('charm', 'troughs') }}>C−</b> Charm trough
+              </span>
+              <span>+/− marks local highs and lows. Hover or tap a label for signed exposure.</span>
+            </div>
+          )}
           {!gross && (
             <div className={s.switcher}>
               {(['gamma', 'charm'] as const).map((m) => (

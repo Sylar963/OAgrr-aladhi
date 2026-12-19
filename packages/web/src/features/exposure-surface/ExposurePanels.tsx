@@ -101,13 +101,15 @@ export default function ExposurePanels({ data }: { data: ExposureResponse }) {
         </b>
         <p>Dashed projection · fixed IV</p>
       </section>
-      <section title="Selected expiry only. Deribit screen trades with a unique ID, trade IV and index price. Delta uses zero basis. Blocks and combos excluded.">
+      <section title="Selected expiry · shared Flow tape. Missing trade IV or index uses the snapshot mark or spot. Identified blocks and combos excluded.">
         <strong>Taker delta · 5m buckets / 1h</strong>
         {flow ? (
           <>
             <p>
               {flow.used ? signed(flow.buckets.reduce((n, b) => n + b.btc, 0)) + ' BTC · ' : ''}
-              {flow.used} used · {flow.excluded} excluded · buffered trades
+              {flow.used} used · {flow.estimated ?? 0} with snapshot inputs · {flow.excluded}{' '}
+              excluded{' '}
+              {flow.latest && <> · last {new Date(flow.latest).toISOString().slice(11, 19)} UTC</>}
             </p>
             {!flow.used ? (
               <p>No eligible trades</p>

@@ -1,3 +1,4 @@
+import { ExposureSource } from './exposure-source.js';
 import { ExposureRecorder } from './exposure-recorder.js';
 import { NewsImpact } from './news-impact.js';
 import {
@@ -142,8 +143,9 @@ const marketDataDbFlushIntervalMs = parseNonNegativeMs(
   DAY_MS,
   'MARKET_DATA_DB_FLUSH_INTERVAL_MS',
 );
+export const exposureSource = new ExposureSource(() => flowService.getTrades('BTC'));
 export const exposureRecorder = process.env['BTC_EXPOSURE_RECORD'] === '1'
-  ? new ExposureRecorder(async () => (await aggregatedSpotRuntime.getCandles('BTC', 60, 65)).candles,()=>flowService.getTrades('BTC'))
+  ? new ExposureRecorder(async () => (await aggregatedSpotRuntime.getCandles('BTC', 60, 65)).candles, exposureSource)
   : null;
 export const volHeatmapRuntime = process.env['VOL_HEATMAP'] === '0' ? null : new VolHeatmapRuntime({
   history: new VolHeatmapHistoryStore({

@@ -651,6 +651,6 @@ export { PublicDepthRuntime, normalizePublicDepth, type DepthContractContext } f
 export { PublicDepthError } from './feeds/shared/public-depth.js';
 export { reportedMacroHeadline } from './runtime/news/macro-figures.js';
 export * from './runtime/news/impact.js';
-export { auditExposure,captureExposure } from './core/exposure-frame.js';
+export { aggregateExposure,auditExposure,captureExposure } from './core/exposure-frame.js';
 export {computeLiveExposure, computeExposureSurface, exposureNodes, type ExposureModel, type SurfaceOptions} from './core/exposure-surface.js';
 export { exposureFlow, exposureMarks, exposurePanels } from './core/exposure-panels.js';

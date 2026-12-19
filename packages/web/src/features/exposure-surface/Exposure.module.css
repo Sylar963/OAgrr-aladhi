@@ -273,3 +273,16 @@
     grid-template-columns: 1fr;
   }
 }
+.venues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font: 11px / 1.5 monospace;
+  color: #e3a673;
+}
+.venues span[data-active="true"] {
+  color: #a7bacd;
+}
+.venues span[data-active="true"] b {
+  color: #71e1c4;
+}

@@ -1,3 +1,5 @@
+import { useSpotBars } from '@hooks/useLiveSpotOverlay';
+import { VENUE_IDS } from '@oggregator/protocol';
 import ExposurePanels, { rangeAt } from './ExposurePanels';
 import { Replay, type Selection } from './Replay';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -140,8 +142,8 @@ function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locke
       ctx.fillRect(0.3 * w, 0, 1, h);
       const bw = (0.3 * w) / 60;
       for (const bar of bars) {
-        if (bar.timestamp < start || bar.timestamp + 60000 > observedAt) continue;
-        const px = ((bar.timestamp - start) / 60000) * bw;
+        if (bar.timestamp < start || (data.replay && bar.timestamp + 60000 > observedAt)) continue;
+        const px = Math.min(0.3 * w - bw, ((bar.timestamp - start) / 60000) * bw);
         ctx.fillStyle = bar.close >= bar.open ? '#5eeaca' : '#ff7684';
         ctx.fillRect(px + bw / 2, y(bar.high) * h, 1, (y(bar.low) - y(bar.high)) * h);
         ctx.fillRect(
@@ -201,18 +203,29 @@ function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locke
 
 export default function ExposureView() {
   const [model, setModel] = useState('flow');
+  const [replay, setReplay] = useState(false);
+  const [venue, setVenue] = useState('all');
+  const [stream, setStream] = useState<{ bar: Candles[number]; received: number }[]>([]);
+  useSpotBars(replay ? null : 'BTC', 60, true, (bar) =>
+    setStream((prev) =>
+      [
+        ...prev.filter((c) => c.bar.timestamp !== bar.timestamp),
+        { bar, received: Date.now() },
+      ].slice(-3),
+    ),
+  );
   const [expiry, setExpiry] = useState('nearest');
   const [zoom, setZoom] = useState(10);
   const [center, setCenter] = useState(40);
   const [cursor, setCursor] = useState<readonly [number, number]>([0, 40]);
   const [metric, setMetric] = useState<Metric>('gamma');
   const [nodes, setNodes] = useState(true);
-  const [replay, setReplay] = useState(false);
+
   const [selected, setSelected] = useState<Selection | null>(null);
   const [locked, setLocked] = useState<ExposureResponse | null>(null);
   const scope = replay ? selected?.expiry : expiry;
   const query = useQuery({
-    queryKey: ['btc-exposure', model, scope, selected?.at],
+    queryKey: ['btc-exposure', model, scope, selected?.at, replay ? 'recorded' : venue],
     enabled: !replay || !!selected,
     gcTime: replay ? 15000 : 300000,
     refetchOnWindowFocus: !replay,
@@ -225,10 +238,10 @@ export default function ExposureView() {
             model +
             '&expiry=' +
             scope +
-            (selected ? '&at=' + selected.at : ''),
+            (selected ? '&at=' + selected.at : '&venues=' + venue),
         ),
       ),
-    refetchInterval: replay ? false : 15000,
+    refetchInterval: replay ? false : 4000,
     retry: 1,
   });
   const history = useQuery({
@@ -260,11 +273,33 @@ export default function ExposureView() {
   const controls = (
     <div className={s.controls}>
       <strong>
-        BTC <span>/ Deribit</span>
+        BTC{' '}
+        <span>
+          / {replay ? (data?.coverage ? 'Recorded venues' : 'Deribit archive') : 'Exposure'}
+        </span>
       </strong>
+      {!replay && (
+        <select
+          aria-label="Venue"
+          value={venue}
+          onChange={(e) => {
+            setVenue(e.target.value);
+            setExpiry('nearest');
+            setCursor([0, 40]);
+          }}
+        >
+          <option value="all">All venues</option>
+          {VENUE_IDS.map((v) => (
+            <option key={v} value={v}>
+              {v.toUpperCase()}
+            </option>
+          ))}
+        </select>
+      )}
       <button
         aria-pressed={replay}
         onClick={() => {
+          setStream([]);
           setSelected(null);
           setLocked(null);
           setReplay(!replay);
@@ -356,10 +391,17 @@ export default function ExposureView() {
   const col = columns[index]!,
     cell = col.cells[row];
   const inspect = (i: number, r: number) => setCursor([i, r]);
+  const newest = stream.at(-1);
+  const liveSpot =
+    !replay && newest && Date.now() - newest.received < 10000 ? newest.bar.close : null;
+  const liveBars = [
+    ...(history.data ?? []).filter((bar) => !stream.some((s) => s.bar.timestamp === bar.timestamp)),
+    ...stream.map((s) => s.bar),
+  ];
   const props = {
     data,
     locked,
-    bars: replay ? (data.replay?.candles ?? []) : (history.data ?? []),
+    bars: replay ? (data.replay?.candles ?? []) : liveBars,
     low,
     high,
     index,
@@ -387,13 +429,35 @@ export default function ExposureView() {
               : stale
                 ? 'STALE'
                 : 'AS OF'}{' '}
-          {clock(data.observedAt)} UTC
+          {new Date(data.observedAt).toISOString().slice(11, 19)} UTC
         </b>{' '}
-        · Spot ${data.referenceSpot?.toFixed(2)} · {data.estimated ? 'Estimated expiry' : 'Expiry'}{' '}
+        {liveSpot != null && <b>● Spot ${liveSpot.toFixed(2)} </b>}· Model $
+        {data.referenceSpot?.toFixed(2)} · {data.estimated ? 'Estimated expiry' : 'Expiry'}{' '}
         {data.expiry} {clock(data.expiryTs)} UTC · {data.contracts - data.excluded}/{data.contracts}{' '}
         contracts · {data.staleQuotes} stale quotes · {data.staleBooks} stale books ·{' '}
         {col.fallbackContracts} fallback
       </div>
+      {data.coverage && (
+        <div className={s.venues}>
+          {data.coverage.map((c) => (
+            <span
+              key={c.venue}
+              data-active={c.status === 'included'}
+              title={
+                c.usable +
+                '/' +
+                c.total +
+                ' contracts · ' +
+                c.oiBtc.toFixed(2) +
+                ' BTC OI · ' +
+                (c.lastQuote ? new Date(c.lastQuote).toISOString() : 'No quote')
+              }
+            >
+              {c.venue.toUpperCase()} <b>{c.status === 'included' ? c.usable : c.status}</b>
+            </span>
+          ))}
+        </div>
+      )}
       {!columns[0]!.cells.some(Boolean) || prices.length <= high ? (
         <p>Exposure unavailable for this model. Check quote coverage or select Gross OI.</p>
       ) : (

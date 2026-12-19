@@ -1,9 +1,16 @@
+import { getVenueContractMultiplier } from '../trade-persistence.js';
 import type { ExposureFrame } from '@oggregator/protocol';
 import type { TradeEvent } from '../runtime/trades/types.js';
 import { cdf, d1 } from '../feeds/thalex/bs-solver.js';
 
+function markKey(frame: ExposureFrame, c: ExposureFrame['contracts'][number]) {
+  const venue = c.venue ?? frame.venue;
+  return venue === 'deribit' ? c.exchangeSymbol : venue + ':' + c.exchangeSymbol;
+}
 export function exposureFlow(frame: ExposureFrame, trades: readonly TradeEvent[]) {
-  const instruments = new Map(frame.contracts.map((c) => [c.exchangeSymbol, c]));
+  const instruments = new Map(
+    frame.contracts.map((c) => [(c.venue ?? frame.venue) + ':' + c.exchangeSymbol, c]),
+  );
   const start = frame.observedAt - 3600000;
   const buckets = Array.from({ length: 12 }, (_, i) => ({
     time: start + i * 300000,
@@ -11,49 +18,59 @@ export function exposureFlow(frame: ExposureFrame, trades: readonly TradeEvent[]
     count: 0,
   }));
   const seen = new Set<string>();
-  let used = 0,
+  let estimated = 0,
+    latest: number | null = null,
+    used = 0,
     excluded = 0;
   for (const trade of trades) {
     if (
-      trade.venue !== 'deribit' ||
       trade.underlying !== 'BTC' ||
       trade.timestamp <= start ||
       trade.timestamp > frame.observedAt
     )
       continue;
-    const contract = instruments.get(trade.instrument);
+    const key = trade.venue + ':' + trade.instrument;
+    const contract = instruments.get(key);
     if (!contract) continue;
-    if (trade.tradeId && seen.has(trade.tradeId)) continue;
-    if (trade.tradeId) seen.add(trade.tradeId);
+    const uid = key + ':' + trade.tradeId;
+    if (seen.has(uid)) continue;
+    seen.add(uid);
+    const index = trade.indexPrice ?? contract.spot;
+    const iv = trade.iv ?? contract.markIv;
     const years = (contract.expiryTs - trade.timestamp) / (365 * 86400000);
     if (
       !trade.tradeId ||
       trade.isBlock ||
       trade.exchangeEvidence?.comboId ||
       trade.exchangeEvidence?.comboTradeId ||
-      !trade.indexPrice ||
-      !trade.iv ||
-      trade.iv <= 0 ||
+      !index ||
+      index <= 0 ||
+      !iv ||
+      iv <= 0 ||
       years <= 0 ||
       !(trade.size > 0)
     ) {
       excluded++;
       continue;
     }
-    // Deribit option amounts are already BTC. Use the trade index as a zero-basis forward proxy.
-    const delta =
-      cdf(d1(trade.indexPrice, contract.strike, trade.iv, years)) -
-      (contract.right === 'put' ? 1 : 0);
+
+    const delta = cdf(d1(index, contract.strike, iv, years)) - (contract.right === 'put' ? 1 : 0);
     if (!Number.isFinite(delta)) {
       excluded++;
       continue;
     }
     const bucket = buckets[Math.ceil((trade.timestamp - start) / 300000) - 1]!;
-    bucket.btc += (trade.side === 'buy' ? 1 : -1) * trade.size * delta;
+    bucket.btc +=
+      (trade.side === 'buy' ? 1 : -1) *
+      trade.size *
+      getVenueContractMultiplier(trade.venue, 'BTC') *
+      delta;
+    if (trade.indexPrice == null || trade.iv == null) estimated++;
+    latest = Math.max(latest ?? 0, trade.timestamp);
     bucket.count++;
     used++;
   }
-  return { used, excluded, buckets };
+  return { used, excluded, buckets, estimated, latest };
 }
 
 export function exposureMarks(frame: ExposureFrame) {
@@ -67,7 +84,7 @@ export function exposureMarks(frame: ExposureFrame) {
       frame.observedAt - c.quoteTs <= 60000 &&
       c.expiryTs > frame.observedAt
     )
-      ivs[c.exchangeSymbol] = c.markIv;
+      ivs[markKey(frame, c)] = c.markIv;
   }
   return { time: frame.observedAt, ivs };
 }
@@ -78,12 +95,12 @@ export function exposurePanels(
   prior: ReturnType<typeof exposureMarks>[],
 ) {
   const current = exposureMarks(frame);
-  const available = frame.contracts.filter((c) => current.ivs[c.exchangeSymbol]);
+  const available = frame.contracts.filter((c) => current.ivs[markKey(frame, c)]);
   const closest =
     spot === null ? Infinity : Math.min(...available.map((c) => Math.abs(c.strike - spot)));
   const atm = available.filter((c) => spot !== null && Math.abs(c.strike - spot) === closest);
   const atmIv = atm.length
-    ? atm.reduce((sum, c) => sum + current.ivs[c.exchangeSymbol]!, 0) / atm.length
+    ? atm.reduce((sum, c) => sum + current.ivs[markKey(frame, c)]!, 0) / atm.length
     : null;
   return {
     atmIv,

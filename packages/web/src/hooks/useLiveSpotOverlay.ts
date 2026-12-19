@@ -191,11 +191,6 @@ export function useLiveSpotOverlay({
 }: UseLiveSpotOverlayArgs): void {
   const enabled = currency != null && isAggregatedSpotUnderlying(currency);
   const overlayRef = useRef<LiveSpotOverlay | null>(null);
-  const readyRef = useRef(ready);
-  readyRef.current = ready;
-  const onBarRef = useRef(onBar);
-  onBarRef.current = onBar;
-
   useEffect(() => {
     const chart = chartRef.current;
     const series = seriesRef.current;
@@ -212,6 +207,24 @@ export function useLiveSpotOverlay({
   useEffect(() => {
     if (ready && candles) overlayRef.current?.setHistory(candles);
   }, [candles, ready, enabled, resolutionSec]);
+
+  useSpotBars(currency, resolutionSec, ready, (bar) => {
+    overlayRef.current?.applyBar(bar);
+    onBar?.(bar);
+  });
+}
+
+export function useSpotBars(
+  currency: string | null,
+  resolutionSec: number,
+  ready: boolean,
+  onBar: (bar: AggregatedSpotCandle) => void,
+) {
+  const enabled = currency != null && isAggregatedSpotUnderlying(currency);
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
+  const onBarRef = useRef(onBar);
+  onBarRef.current = onBar;
 
   useEffect(() => {
     if (!enabled || currency == null) return;
@@ -249,7 +262,6 @@ export function useLiveSpotOverlay({
         }
         const message = SpotCandleWsMessageSchema.safeParse(json);
         if (!message.success || message.data.type !== 'bar' || !readyRef.current) return;
-        overlayRef.current?.applyBar(message.data.candle);
         onBarRef.current?.(message.data.candle);
       };
       ws.onclose = () => {

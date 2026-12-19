@@ -30,7 +30,7 @@ export function exposureReplay(archive: Pick<ExposureArchive, 'timeline' | 'read
           .filter((e) => e.expiry === selected.expiry && e.observedAt > frame.observedAt - 3600000)
           .slice(-12)) {
           const prior = await archive.readAt(entry.observedAt, entry.expiry).catch(() => null);
-          if (!prior) continue;
+          if (!prior || prior.venue !== frame.venue) continue;
           marks.push(exposureMarks(prior));
           if (!surface.prices.length) continue;
           const times = [prior.observedAt];
@@ -43,15 +43,16 @@ export function exposureReplay(archive: Pick<ExposureArchive, 'timeline' | 'read
             cells: slice.cells.map((c, i) => (Math.abs(moves[i]!) <= 0.20000001 ? c : null)),
           });
         }
+        const audit = auditExposure(frame);
         return ExposureResponseSchema.parse({
           ...surface,
           ...exposurePanels(frame, surface.referenceSpot, marks),
-          ...auditExposure(frame),
+          ...audit,
           expiryTs,
           chainAsOf: frame.chainAsOf,
           expiries: [frame.expiry],
           estimated: frame.contracts.some((c) => c.expiryEstimated),
-          excluded: frame.contracts.length - surface.columns[0]!.activeContracts,
+          excluded: audit.contracts - surface.columns[0]!.activeContracts,
           replay: {
             history,
             candles: (frame.candles ?? []).filter((c) => c.timestamp + 60000 <= frame.observedAt),

@@ -1,14 +1,6 @@
-import {
-  type SpotCandle,
-  type TradeEvent,
-  exposureFlow,
-  captureExposure,
-  feedLogger,
-  getAdapter,
-} from '@oggregator/core';
+import { auditExposure, type SpotCandle, feedLogger } from '@oggregator/core';
 import { ExposureArchive } from '@oggregator/db';
-import { bookLookup } from './dealer-book-lookup.js';
-
+import type { ExposureSource } from './exposure-source.js';
 const interval = 300000;
 export const exposureArchive = new ExposureArchive(
   process.env['BTC_EXPOSURE_DIR'] ?? '.cache/btc-exposure',
@@ -17,7 +9,7 @@ export class ExposureRecorder {
   readonly archive = exposureArchive;
   constructor(
     private readonly candles: () => Promise<SpotCandle[]>,
-    private readonly trades: () => TradeEvent[],
+    private readonly source: ExposureSource,
   ) {}
   private timer?: ReturnType<typeof setInterval>;
   private pending: Promise<void> | null = null;
@@ -43,22 +35,18 @@ export class ExposureRecorder {
     await this.pending;
   }
   private async record() {
-    const adapter = getAdapter('deribit');
-    const expiries = await adapter.listExpiries('BTC');
-    const expiry = [...expiries].sort().find((e) => Date.parse(e + 'T08:00:00Z') > Date.now());
+    const expiry = (await this.source.dates('all')).expiries[0];
     if (!expiry) throw new Error('No active BTC expiry');
-    const [chain, bars] = await Promise.all([
-      adapter.fetchOptionChain({ underlying: 'BTC', expiry }),
-      this.candles().catch((err: unknown) => {
-        this.log.warn({ err: String(err) }, 'BTC replay candles unavailable');
-        return [];
-      }),
-    ]);
-    const now = Date.now();
-    const { frame, audit } = captureExposure(chain, bookLookup, now);
+    const bars = await this.candles().catch((err: unknown) => {
+      this.log.warn({ err: String(err) }, 'BTC replay candles unavailable');
+      return [];
+    });
+    const frame = await this.source.snapshot('all', expiry);
+    const now = frame.observedAt;
+    const audit = auditExposure(frame);
     await this.archive.record({
       ...frame,
-      flow: exposureFlow(frame, this.trades()),
+
       candles: bars.filter((c) => c.timestamp + 60000 <= now).slice(-60),
     });
     this.log.info(audit, 'BTC exposure coverage');

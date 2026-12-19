@@ -45,7 +45,7 @@ import { authenticateRequest } from '../user-service.js';
 import { cspReportRoute } from './csp-report.js';
 import { liveRoutes } from './live/index.js';
 import { liquidityRoute } from './liquidity.js';
-import { flowService, orderBookRuntime, publicDepthRuntime } from '../services.js';
+import { exposureSource, orderBookRuntime, publicDepthRuntime } from '../services.js';
 import { sectorsRoute } from './sectors.js';
 import { spotCandlesRoute, wsSpotCandlesRoute } from './spot-candles.js';
 import { spotsRoute } from './spots.js';
@@ -100,7 +100,7 @@ export function registerRoutes(app: FastifyInstance) {
   app.register(sectorsRoute, { prefix: '/api' });
   app.register(expiriesRoute, { prefix: '/api' });
   app.register(chainsRoute, { prefix: '/api' });
-  if (process.env['BTC_EXPOSURE_LIVE'] === '1') app.register(exposureSurfaceRoute, { prefix: '/api', trades:()=>flowService.getTrades('BTC') });
+  if (process.env['BTC_EXPOSURE_LIVE'] === '1') app.register(exposureSurfaceRoute, { prefix: '/api', source: exposureSource });
   app.register(gexAllExpiriesRoute, { prefix: '/api' });
   app.register(gexWallHistoryRoute, { prefix: '/api' });
   app.register(breakEvenRoute, { prefix: '/api' });

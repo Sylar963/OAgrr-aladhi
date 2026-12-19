@@ -1204,7 +1204,7 @@ future frame exclusion, gaps, settlement, signed quantity reconciliation and
 reproducibility after restoring compressed frames. They validate software
 behavior and provide no evidence of predictive returns.
 
-## Deribit exposure panels (2026-12-19 UTC)
+## Multi-venue BTC exposure panels (2026-12-19 UTC)
 
 The implied range is spot plus or minus spot times annualized ATM IV times
 the square root of the projected interval in 365-day years. ATM is the mean
@@ -1212,12 +1212,24 @@ of available marks at the nearest strike to spot, including ties. Mark IV
 must be positive and timestamped within 60 seconds of the frame. The band
 holds IV fixed and starts at zero width. Its realized coverage is untested.
 
-The taker panel uses up to one hour of the in-memory Deribit BTC tape,
+The taker panel uses up to one hour of the shared in-memory BTC tape,
 filtered to the frame's expiry and instruments. It estimates delta with
 trade IV and the trade index as a zero-basis forward proxy. Signed delta
 times the BTC amount is positive for bought calls and sold puts. The test
 pairs a bought call with a sold put under identical inputs and verifies one
-BTC of net delta for one BTC on each side. Missing IDs, missing IV or index,
-block and identified combo legs are excluded. Buffer truncation, feed gaps,
+BTC of net delta for one BTC on each side. Missing IDs, blocks and identified combo legs
+are excluded. Missing trade IV or index uses the snapshot mark or common
+spot. These estimates can use information observed after the trade and
+are counted separately. Trade IDs are scoped by venue and instrument.
+Trade size uses the Flow contract multiplier. Buffer truncation, feed gaps,
 basis and participant ambiguity limit interpretation. These observations
 cannot establish customer identity, actual hedge trades or future returns.
+
+For the combined surface, contracts must settle at 08:00 UTC on the selected
+date and have a quote no more than 60 seconds old. The common spot is the
+median of venue median indices, falling back to the median forward if all
+indices are missing. Rebase each forward by its local forward-to-index
+ratio when both are available. An index alone implies zero basis. A forward
+alone retains its quoted value. OI uses each contract's BTC multiplier.
+The dealer book updates independently of surface refreshes. Archived
+Deribit-only frames retain their original scope.

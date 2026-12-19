@@ -140,11 +140,75 @@ it('reconciles one BTC call and put delta, deduplicates prints and excludes futu
     { ...trade, tradeId: '4', iv: null },
     { ...trade, tradeId: '5', timestamp: now + 1 },
   ]);
-  expect(result.used).toBe(2);
-  expect(result.excluded).toBe(2);
-  expect(result.buckets.at(-1)?.btc).toBeCloseTo(1);
+  expect(result.used).toBe(3);
+  expect(result.estimated).toBe(1);
+  expect(result.excluded).toBe(1);
+  expect(
+    exposureFlow(data, [
+      trade,
+      { ...trade, tradeId: '2', instrument: 'P', side: 'sell' },
+    ]).buckets.at(-1)?.btc,
+  ).toBeCloseTo(1);
   const info = exposurePanels(data, 50000, [{ time: now + 1, ivs: {} }]);
   expect(info.atmIv).toBeCloseTo(0.5);
   expect(info.marks).toHaveLength(1);
   expect(exposureMarks(frame({ ...leg, quoteTs: now - 60001 })).ivs).toEqual({});
+});
+
+it('separates colliding symbols and ids, converts contract amounts once and isolates IV marks', () => {
+  const data = frame(
+    { ...leg, venue: 'deribit' },
+    { ...leg, venue: 'okx', contractSize: 0.01, markIv: 0.5 },
+  );
+  data.venue = 'all';
+  const trade: TradeEvent = {
+    tradeId: '9',
+    venue: 'deribit',
+    underlying: 'BTC',
+    side: 'buy',
+    instrument: leg.exchangeSymbol,
+    price: 1,
+    iv: 0.5,
+    indexPrice: 50000,
+    markPrice: null,
+    size: 1,
+    timestamp: now,
+    isBlock: false,
+  };
+  const okx: TradeEvent = { ...trade, venue: 'okx', side: 'sell', indexPrice: null, size: 100 };
+  const result = exposureFlow(data, [trade, okx, okx]);
+  expect(result.used).toBe(2);
+  expect(result.estimated).toBe(1);
+  expect(result.buckets.at(-1)?.btc).toBeCloseTo(0);
+  expect(exposureMarks(data).ivs).toEqual({ C: 0.6, 'okx:C': 0.5 });
+});
+
+it('aggregates on one USD axis without including stale or differently settled contracts', async () => {
+  const { aggregateExposure, auditExposure } = await import('./exposure-frame.js');
+  const call = frame({ ...leg, contractSize: 1 }, { ...leg, quoteTs: now - 60001 });
+  const okx = {
+    ...frame({ ...leg, spot: null, forward: 50000, contractSize: 0.01, oi: 100 }),
+    venue: 'okx' as const,
+  };
+  const late = { ...frame({ ...leg, expiryTs: expiry + hour }), venue: 'bybit' as const };
+  const combined = aggregateExposure(
+    [
+      { venue: 'deribit', frame: call },
+      { venue: 'okx', frame: okx },
+      { venue: 'bybit', frame: late },
+    ],
+    call.expiry,
+    now,
+  );
+  expect(auditExposure(combined)).toMatchObject({ contracts: 4, usableOiBtc: 11, staleQuotes: 1 });
+  expect(combined.coverage?.[2]?.status).toBe('settlement');
+  const total = computeExposureSurface(combined, { ...single, model: 'gross' });
+  expect(total.positions).toEqual([{ strike: 50000, btc: 11 }]);
+  const unit = computeExposureSurface(frame({ ...leg, contractSize: 1, oi: 1 }), {
+    ...single,
+    model: 'gross',
+  });
+  expect(total.columns[0]!.cells[0]!.gexUsdPerPct).toBeCloseTo(
+    unit.columns[0]!.cells[0]!.gexUsdPerPct * 11,
+  );
 });

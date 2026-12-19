@@ -1,4 +1,9 @@
-import { ExposureCandlesSchema, ExposureFlowSchema } from './exposure-frame.js';
+import { VenueIdSchema } from './ws.js';
+import {
+  ExposureCoverageSchema,
+  ExposureCandlesSchema,
+  ExposureFlowSchema,
+} from './exposure-frame.js';
 import { z } from 'zod';
 const model = z.enum(['flow', 'conventional', 'gross']);
 const expiry = z.union([z.literal('nearest'), z.string().date()]);
@@ -8,7 +13,7 @@ export const ExposureQuerySchema = z
     model: model.default('flow'),
     expiry: expiry.default('nearest'),
     underlying: z.literal('BTC').default('BTC'),
-    venues: z.literal('deribit').default('deribit'),
+    venues: z.union([VenueIdSchema, z.literal('all')]).default('all'),
   })
   .strict();
 const number = z.number().finite();
@@ -40,10 +45,11 @@ export const ExposureResponseSchema = z
       .optional(),
     flow: ExposureFlowSchema.optional(),
     atmIv: number.nullable(),
-    marks: z.array(z.object({ time: number, ivs: z.record(number.positive()) })),
+    marks: z.array(z.object({ time: number, ivs: z.record(z.string(), number.positive()) })),
     estimated: z.boolean(),
     observedAt: number,
     chainAsOf: number,
+    coverage: ExposureCoverageSchema.optional(),
     referenceSpot: number.nullable(),
     prices: z.array(number),
     staleQuotes: number,

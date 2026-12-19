@@ -293,3 +293,43 @@
   border-block: 1px solid #78bcff94;
   pointer-events: none;
 }
+.nodeTag,
+.nodeTip {
+  position: absolute;
+  z-index: 2;
+  font: 600 11px / 16px monospace;
+  font-variant-numeric: tabular-nums;
+  background: #07121cf2;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.nodeTag {
+  border: 0;
+  border-left: 2px solid currentColor;
+  transform: translate(-100%, -50%);
+  padding: 1px 5px;
+  cursor: help;
+}
+.nodeTip {
+  z-index: 3;
+  pointer-events: none;
+  padding: 7px 10px;
+  border: 1px solid #495d75;
+  box-shadow: 0 3px 12px #0006;
+}
+.nodeTip span {
+  display: block;
+  color: #e7edf7;
+  font-weight: 400;
+}
+.nodeKey {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: center;
+  color: #b6c6d9;
+  font-size: 11px;
+}
+.nodeKey b {
+  font-family: monospace;
+}

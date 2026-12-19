@@ -7,12 +7,14 @@ import s from './Exposure.module.css';
 export type Selection = { expiry: string; at: number };
 export function Replay({
   current,
+  prefetch,
   select,
   ready,
   playing,
   toggle,
 }: {
   current: Selection | null;
+  prefetch?: (point: Selection) => void;
   select: (point: Selection) => void;
   ready: boolean;
   playing: boolean;
@@ -38,15 +40,16 @@ export function Replay({
     if (!current && first && expiry) select({ expiry, at: first });
   }, [current, first, expiry, select]);
   useEffect(() => {
-    if (!playing || !current) return;
+    if (!playing || !current || !ready) return;
     if (!next || gap) {
       toggle(false);
       return;
     }
-    if (!ready) return;
-    const timer = setTimeout(() => select({ expiry: current.expiry, at: next }), 1500 / speed);
+    const point = { expiry: current.expiry, at: next };
+    prefetch?.(point);
+    const timer = setTimeout(() => select(point), 600 / speed);
     return () => clearTimeout(timer);
-  }, [playing, ready, current, next, gap, speed, select, toggle]);
+  }, [playing, ready, current, next, gap, speed, select, toggle, prefetch]);
   function seek(i: number) {
     toggle(false);
     const e = frames[i];

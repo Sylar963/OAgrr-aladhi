@@ -1207,10 +1207,10 @@ behavior and provide no evidence of predictive returns.
 ## Multi-venue BTC exposure panels (2026-12-19 UTC)
 
 The implied range is spot plus or minus spot times annualized ATM IV times
-the square root of the projected interval in 365-day years. ATM is the mean
+the square root of remaining time to expiry in 365-day years. ATM is the mean
 of available marks at the nearest strike to spot, including ties. Mark IV
 must be positive and timestamped within 60 seconds of the frame. The band
-holds IV fixed and starts at zero width. Its realized coverage is untested.
+uses the latest recorded marks available at each candle close (up to 7½ minutes old). Current bounds extend horizontally. Its realized coverage is untested.
 
 The taker panel uses up to one hour of the shared in-memory BTC tape,
 filtered to the frame's expiry and instruments. It estimates delta with
@@ -1233,3 +1233,7 @@ ratio when both are available. An index alone implies zero basis. A forward
 alone retains its quoted value. OI uses each contract's BTC multiplier.
 The dealer book updates independently of surface refreshes. Archived
 Deribit-only frames retain their original scope.
+
+## BTC Exposure validation
+
+Calculation checks use finite differences of Black-76 delta for the conventional signed and gross Gamma and conventional Charm. Net Flow Gamma must fit within gross Gamma. Comparing a five-minute projection at the subsequently observed price against the next recomputed snapshot measures changes in the estimated book and inputs. It cannot verify inferred dealer direction. The separate one-hour standardized spot moves use the earlier ATM volatility and matching expiry and venue set. Overlapping windows are dependent. See `packages/web/src/features/exposure-surface/README.md` for the local report and interpretation.

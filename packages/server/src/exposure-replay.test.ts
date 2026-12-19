@@ -1,3 +1,4 @@
+import { ExposureTelemetry } from './exposure-telemetry.js';
 import { mkdtemp, rm, cp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,6 +50,7 @@ it('replays only known inputs through gaps, restart, backup and daily upload', a
     let now = end;
     const dir = join(root, 'active');
     const archive = new ExposureArchive(dir, () => now);
+    const reads = vi.spyOn(archive, 'readAt');
     const replay = exposureReplay(archive);
     await archive.record(sample(base, 49000));
     await archive.record(sample(base + 1, 99999));
@@ -59,6 +61,7 @@ it('replays only known inputs through gaps, restart, backup and daily upload', a
     await archive.record(sample(base + 300000, 50000));
     await archive.record(sample(base + 900000, 50500));
     const second = await replay(base + 300000, expiry, 'flow');
+    expect(reads).toHaveBeenCalledTimes(2);
     expect(second?.replay?.history.map((c) => c.time)).toEqual([base]);
     expect(second?.replay?.history[0]?.cells.at(-1)).toBeNull();
     expect(await replay(base + 600000, expiry, 'flow')).toBeNull();
@@ -78,4 +81,37 @@ it('replays only known inputs through gaps, restart, backup and daily upload', a
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it('checks numerical derivatives and distinguishes inventory errors from missing data', () => {
+  const monitor = new ExposureTelemetry();
+  const first = monitor.observe(sample(base, 50000));
+  expect(first.issues).toEqual([]);
+  expect(first.gammaError).toBeLessThan(0.001);
+  expect(first.charmError).toBeLessThan(0.001);
+  expect(first.drift).toBeNull();
+  const second = monitor.observe(sample(base + 300000, 50100));
+  expect(second.drift?.gammaAbsError).toBeCloseTo(0, 5);
+  expect(second.drift?.charmAbsError).toBeCloseTo(0, 5);
+  const bad = sample(base + 600000, 50000);
+  bad.contracts[0]!.book!.dealerContracts = 15;
+  expect(monitor.observe(bad).issues).toEqual(['netExceedsGross', 'inventoryExceedsOi']);
+  const missing = sample(base + 900000, 50000);
+  missing.contracts[0]!.book = null;
+  const last = monitor.observe(missing);
+  expect(last.flowGamma).toBeNull();
+  expect(last.drift).toBeNull();
+});
+
+it('scores the earlier IV only with a later matching scope and elapsed hour', () => {
+  const monitor = new ExposureTelemetry();
+  const first = sample(base - 3600000, 50000);
+  monitor.observe(first);
+  expect(monitor.observe(sample(base - 300000, 51000)).hourMoveSigma).toBeNull();
+  const later = sample(base, 50100);
+  later.contracts[0]!.markIv = 0.1;
+  expect(monitor.observe(later).hourMoveSigma).toBeCloseTo(0.002 / (0.6 * Math.sqrt(1 / 8760)));
+  const other = new ExposureTelemetry();
+  other.observe(first);
+  expect(other.observe({ ...later, venue: 'okx' }).hourMoveSigma).toBeNull();
 });

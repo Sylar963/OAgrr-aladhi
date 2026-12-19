@@ -17,17 +17,21 @@ export const ExposureQuerySchema = z
   })
   .strict();
 const number = z.number().finite();
-const nodes = z.object({
-  crossings: z.array(number),
-  peaks: z.array(number),
-  troughs: z.array(number),
-});
+const nodes = z
+  .object({
+    crossings: z.array(number),
+    directions: z.array(z.union([z.literal(-1), z.literal(1)])).optional(),
+    peaks: z.array(number),
+    troughs: z.array(number),
+  })
+  .refine((n) => !n.directions || n.directions.length === n.crossings.length);
 const cell = z.object({
   gexUsdPerPct: number,
   charmBtcPerHour: number.nullable(),
   hedgeUsdPerHour: number.nullable(),
   flowShare: number.nullable(),
 });
+const history = z.array(z.object({ time: number, cells: z.array(cell.nullable()) })).max(12);
 export const ExposureTimelineSchema = z.array(
   z.object({ observedAt: number.int().positive(), expiry: z.string().date() }),
 );
@@ -37,10 +41,11 @@ export const ExposureResponseSchema = z
     expiry: z.string().date(),
     expiryTs: number,
     expiries: z.array(z.string().date()),
+    history: history.optional(),
     replay: z
       .object({
         candles: ExposureCandlesSchema,
-        history: z.array(z.object({ time: number, cells: z.array(cell.nullable()) })),
+        history,
       })
       .optional(),
     flow: ExposureFlowSchema.optional(),

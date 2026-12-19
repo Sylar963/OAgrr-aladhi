@@ -1,6 +1,6 @@
 import type { ExposureFrame } from '@oggregator/protocol';
 import { dealerGammaContracts } from './dealer-book.js';
-import { bsGamma, GEX_PER_PCT_MOVE, GEX_PROFILE_MOVES } from './gex-profile.js';
+import { GEX_PER_PCT_MOVE, GEX_PROFILE_MOVES } from './gex-profile.js';
 
 const HOUR = 3600000;
 const YEAR = 365 * 24 * HOUR;
@@ -30,20 +30,26 @@ function ordered(values: readonly number[], min: number, maxCount: number) {
 
 export function exposureNodes(prices: readonly number[], values: readonly number[]) {
   const crossings: number[] = [];
+  const directions: (1 | -1)[] = [];
   const peaks: number[] = [];
   const troughs: number[] = [];
   for (let i = 1; i < values.length; i++) {
     const a = values[i - 1]!,
       b = values[i]!,
       c = values[i + 1];
-    if (Math.sign(a) * Math.sign(b) < 0)
+    if (Math.sign(a) * Math.sign(b) < 0) {
       crossings.push(prices[i - 1]! + (prices[i]! - prices[i - 1]!) * (a / (a - b)));
+      directions.push(b > 0 ? 1 : -1);
+    }
     if (c === undefined) continue;
-    if (b === 0 && Math.sign(a) * Math.sign(c) < 0) crossings.push(prices[i]!);
+    if (b === 0 && Math.sign(a) * Math.sign(c) < 0) {
+      crossings.push(prices[i]!);
+      directions.push(c > 0 ? 1 : -1);
+    }
     if (b > a && b > c) peaks.push(prices[i]!);
     if (b < a && b < c) troughs.push(prices[i]!);
   }
-  return { crossings, peaks, troughs };
+  return { crossings, directions, peaks, troughs };
 }
 
 function prepareSurface(frame: ExposureFrame, options: SurfaceOptions = {}) {
@@ -64,6 +70,7 @@ function prepareSurface(frame: ExposureFrame, options: SurfaceOptions = {}) {
     missingSize: 0,
     future: 0,
     staleBook: 0,
+    staleQuote: 0,
   };
   const legs = frame.contracts.flatMap((c) => {
     if (c.expiryTs <= frame.observedAt) {
@@ -72,6 +79,10 @@ function prepareSurface(frame: ExposureFrame, options: SurfaceOptions = {}) {
     }
     if (frame.chainAsOf > frame.observedAt || (c.quoteTs ?? 0) > frame.observedAt) {
       skipped.future++;
+      return [];
+    }
+    if (!c.quoteTs || frame.observedAt - c.quoteTs > 60000) {
+      skipped.staleQuote++;
       return [];
     }
     if (c.oi === null) {
@@ -126,39 +137,75 @@ function prepareSurface(frame: ExposureFrame, options: SurfaceOptions = {}) {
   const referenceSpot =
     legs[0]?.spot ??
     frame.contracts.find(
-      (c) => c.spot && (c.quoteTs ?? 0) <= frame.observedAt && frame.chainAsOf <= frame.observedAt,
+      (c) =>
+        c.spot &&
+        c.quoteTs &&
+        c.quoteTs <= frame.observedAt &&
+        frame.observedAt - c.quoteTs <= 60000 &&
+        frame.chainAsOf <= frame.observedAt,
     )?.spot ??
     null;
   const prices = referenceSpot === null ? [] : moves.map((m) => referenceSpot * (1 + m));
+  const priced = legs
+    .filter((l) => l.btc !== 0)
+    .map((l) => {
+      const center = l.strike / l.forward - 1;
+      const i = moves.findIndex((m) => m >= center);
+      return {
+        ...l,
+        logRatio: Math.log(l.forward / l.strike),
+        step: i <= 0 ? 0 : moves[i]! - moves[i - 1]!,
+      };
+    });
   const positions = new Map<number, number>();
   for (const leg of legs) positions.set(leg.strike, (positions.get(leg.strike) ?? 0) + leg.btc);
   const column = (time: number) => {
     const active = legs.filter((l) => l.expiry > time);
     const unavailable =
       !active.length || (model === 'flow' && !active.some((l) => l.matched && l.oi > 0));
-    const cells = (referenceSpot === null ? [] : moves).map((move) => {
+    let required = 1;
+    const weights: {
+      logRatio: number;
+      vol: number;
+      gamma: number;
+      charm: number;
+      spot: number;
+      flow: number;
+    }[] = [];
+    for (const leg of priced) {
+      const remaining = leg.expiry - time;
+      if (remaining <= 0) continue;
+      const vol = leg.iv * Math.sqrt(remaining / YEAR);
+      required = Math.max(required, Math.ceil(leg.step / vol));
+      weights.push({
+        logRatio: leg.logRatio,
+        vol,
+        gamma: (leg.btc * leg.spot * leg.spot * GEX_PER_PCT_MOVE) / (leg.forward * vol),
+        charm: (leg.btc * HOUR) / (2 * remaining),
+        spot: leg.spot,
+        flow: leg.flow,
+      });
+    }
+    const evaluate = (move: number) => {
       if (unavailable) return null;
       let gamma = 0,
         charm = 0,
         hedge = 0,
         gross = 0,
         attributed = 0;
-      for (const leg of active) {
-        const spot = leg.spot * (1 + move),
-          forward = leg.forward * (1 + move);
-        const remaining = leg.expiry - time;
-        const years = remaining / YEAR;
-        const g = bsGamma(forward, leg.strike, leg.iv, years);
-        const contribution = leg.btc * g * spot * spot * GEX_PER_PCT_MOVE;
+      // Spot and forward move together, so S²/F scales linearly with the scenario.
+      const scale = 1 + move;
+      const logScale = Math.log(scale);
+      for (const leg of weights) {
+        const d1 = (leg.logRatio + logScale) / leg.vol + leg.vol / 2;
+        const density = Math.exp(-0.5 * d1 * d1) / Math.sqrt(2 * Math.PI);
+        const contribution = leg.gamma * scale * density;
         gamma += contribution;
         gross += Math.abs(contribution);
         attributed += Math.abs(contribution) * leg.flow;
-        // At fixed forward, call and put deltas differ by a constant. Calendar charm is phi(d1)*d2/(2*T).
-        const vol = leg.iv * Math.sqrt(years);
-        const d2 = Math.log(forward / leg.strike) / vol - vol / 2;
-        const rate = (leg.btc * g * forward * vol * d2 * HOUR) / (2 * remaining);
+        const rate = leg.charm * density * (d1 - leg.vol);
         charm += rate;
-        hedge -= rate * spot;
+        hedge -= rate * leg.spot * scale;
       }
       if (![gamma, charm, hedge, gross, attributed].every(Number.isFinite)) return null;
       return {
@@ -167,31 +214,31 @@ function prepareSurface(frame: ExposureFrame, options: SurfaceOptions = {}) {
         hedgeUsdPerHour: model === 'gross' ? null : hedge,
         flowShare: model === 'flow' && gross > 0 ? attributed / gross : null,
       };
-    });
-    const nodes =
-      !unavailable && model !== 'gross' && cells.every((c) => c !== null)
-        ? {
-            gamma: exposureNodes(
-              prices,
-              cells.map((c) => c.gexUsdPerPct),
-            ),
-            charm: exposureNodes(
-              prices,
-              cells.map((c) => c.charmBtcPerHour!),
-            ),
-          }
-        : null;
-    const underResolved = active.some(
-      (l) =>
-        l.btc !== 0 &&
-        moves.some(
-          (m, i) =>
-            i > 0 &&
-            moves[i - 1]! < l.strike / l.forward - 1 &&
-            m >= l.strike / l.forward - 1 &&
-            m - moves[i - 1]! > l.iv * Math.sqrt((l.expiry - time) / YEAR),
-        ),
-    );
+    };
+    const cells = referenceSpot === null ? [] : moves.map(evaluate);
+    const signed = !unavailable && model !== 'gross' && prices.length > 0;
+    // Refine only the node search. Keep the public heatmap grid and cursor stable.
+    const factor = signed && moves === GEX_PROFILE_MOVES ? Math.min(required, 4) : 1;
+    const underResolved = required > factor;
+    let nodes = null;
+    if (signed && !underResolved && referenceSpot !== null) {
+      const axis: number[] = [];
+      const gamma: number[] = [];
+      const charm: number[] = [];
+      for (let i = 0; i < moves.length; i++) {
+        const move = moves[i]!;
+        for (let k = 0; k < (i + 1 === moves.length ? 1 : factor); k++) {
+          const m = k ? move + ((moves[i + 1]! - move) * k) / factor : move;
+          const cell = k ? evaluate(m) : cells[i];
+          if (cell?.charmBtcPerHour == null) break;
+          axis.push(referenceSpot * (1 + m));
+          gamma.push(cell.gexUsdPerPct);
+          charm.push(cell.charmBtcPerHour);
+        }
+      }
+      if (axis.length === (moves.length - 1) * factor + 1)
+        nodes = { gamma: exposureNodes(axis, gamma), charm: exposureNodes(axis, charm) };
+    }
     return {
       time,
       cells,

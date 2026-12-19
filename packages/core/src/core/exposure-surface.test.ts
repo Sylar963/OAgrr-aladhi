@@ -91,6 +91,7 @@ it('keeps missing and future inputs out of the signed model', () => {
 it('preserves multiple crossings and ignores flat zero intervals', () => {
   expect(exposureNodes([1, 2, 3, 4, 5, 6, 7, 8], [-1, 1, 0, -1, 0, 0, 1, -1])).toEqual({
     crossings: [1.5, 3, 7.5],
+    directions: [1, -1, -1],
     peaks: [2, 7],
     troughs: [4],
   });
@@ -139,10 +140,12 @@ it('reconciles one BTC call and put delta, deduplicates prints and excludes futu
     { ...trade, tradeId: '3', isBlock: true },
     { ...trade, tradeId: '4', iv: null },
     { ...trade, tradeId: '5', timestamp: now + 1 },
+    { ...trade, tradeId: null },
+    { ...trade, tradeId: null, timestamp: now - 50 },
   ]);
   expect(result.used).toBe(3);
   expect(result.estimated).toBe(1);
-  expect(result.excluded).toBe(1);
+  expect(result.excluded).toBe(3);
   expect(
     exposureFlow(data, [
       trade,
@@ -211,4 +214,27 @@ it('aggregates on one USD axis without including stale or differently settled co
   expect(total.columns[0]!.cells[0]!.gexUsdPerPct).toBeCloseTo(
     unit.columns[0]!.cells[0]!.gexUsdPerPct * 11,
   );
+});
+
+it('keeps stale and undated legacy quotes out of replay quantities and prices', () => {
+  const result = computeExposureSurface(
+    frame({ ...leg, quoteTs: null, spot: 100 }, { ...leg, quoteTs: now - 60001 }, leg),
+    single,
+  );
+  expect(computeExposureSurface(frame({ ...leg, quoteTs: null }), single).referenceSpot).toBeNull();
+  expect(result.skipped.staleQuote).toBe(2);
+  expect(result.referenceSpot).toBe(50000);
+  expect(result.positions).toEqual([{ strike: 50000, btc: 2 }]);
+});
+
+it('refines near-expiry node searches without moving the chart rows or filling settlement', () => {
+  const { columns, prices } = computeExposureSurface(frame(leg), {
+    times: [expiry - 600000, expiry - 1000, expiry],
+  });
+  expect(columns[0]?.cells).toHaveLength(prices.length);
+  expect(columns[0]?.underResolved).toBe(false);
+  expect(columns[0]?.nodes?.gamma.peaks).toHaveLength(1);
+  expect(columns[1]?.underResolved).toBe(true);
+  expect(columns[1]?.nodes).toBeNull();
+  expect(columns[2]?.nodes).toBeNull();
 });

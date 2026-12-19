@@ -32,6 +32,10 @@ export function exposureFlow(frame: ExposureFrame, trades: readonly TradeEvent[]
     const key = trade.venue + ':' + trade.instrument;
     const contract = instruments.get(key);
     if (!contract) continue;
+    if (!trade.tradeId) {
+      excluded++;
+      continue;
+    }
     const uid = key + ':' + trade.tradeId;
     if (seen.has(uid)) continue;
     seen.add(uid);
@@ -39,7 +43,6 @@ export function exposureFlow(frame: ExposureFrame, trades: readonly TradeEvent[]
     const iv = trade.iv ?? contract.markIv;
     const years = (contract.expiryTs - trade.timestamp) / (365 * 86400000);
     if (
-      !trade.tradeId ||
       trade.isBlock ||
       trade.exchangeEvidence?.comboId ||
       trade.exchangeEvidence?.comboTradeId ||

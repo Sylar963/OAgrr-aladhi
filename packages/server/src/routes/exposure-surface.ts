@@ -1,5 +1,5 @@
 import { exposureArchive } from '../exposure-recorder.js';
-import { exposureReplay } from '../exposure-replay.js';
+import { exposureReplay, historyRow } from '../exposure-replay.js';
 import {
   auditExposure,
   exposurePanels,
@@ -10,6 +10,7 @@ import {
   ExposureQuerySchema,
   ExposureResponseSchema,
   type ExposureResponse,
+  type ExposureFrame,
 } from '@oggregator/protocol';
 import type { FastifyInstance } from 'fastify';
 import { ExposureSource } from '../exposure-source.js';
@@ -21,7 +22,7 @@ export async function exposureSurfaceRoute(
 ) {
   const cache = new ResponseCache<ExposureResponse>(2500, 24);
   const source = opts.source ?? new ExposureSource(() => []);
-  const marks = new ResponseCache<ReturnType<typeof exposureMarks>[]>(60000, 12);
+  const recordings = new ResponseCache<ExposureFrame[]>(60000, 3);
 
   const replay = exposureReplay(exposureArchive);
   app.get('/exposure-surface/timeline', async () => exposureArchive.timeline());
@@ -31,6 +32,10 @@ export async function exposureSurfaceRoute(
     const { model, expiry: requested } = query.data;
     try {
       if (query.data.at !== undefined) {
+        if (query.data.venues !== 'all')
+          return reply.code(400).send({ error: 'Replay uses the recorded venue scope' });
+        if (query.data.at > Date.now())
+          return reply.code(404).send({ error: 'No recorded frame at this time' });
         const result = await replay(query.data.at, requested, model);
         return result ?? reply.code(404).send({ error: 'No recorded frame at this time' });
       }
@@ -43,8 +48,8 @@ export async function exposureSurfaceRoute(
         const frame = await source.snapshot(scope, expiry);
         const audit = auditExposure(frame);
         const surface = await computeLiveExposure(frame, model);
-        const prior = await marks
-          .get(scope + expiry, async () => {
+        const savedFrames = await recordings
+          .get(expiry, async () => {
             const entries = (await exposureArchive.timeline()).filter(
               (e) =>
                 e.expiry === expiry &&
@@ -54,23 +59,32 @@ export async function exposureSurfaceRoute(
             const samples = [];
             for (const e of entries.slice(-12)) {
               const saved = await exposureArchive.readAt(e.observedAt, expiry).catch(() => null);
-              if (saved) {
-                const iv = exposureMarks(saved);
-                if (scope !== 'all')
-                  iv.ivs = Object.fromEntries(
-                    Object.entries(iv.ivs).filter(([key]) =>
-                      scope === 'deribit' ? !key.includes(':') : key.startsWith(scope + ':'),
-                    ),
-                  );
-                samples.push(iv);
-              }
+              if (saved) samples.push(saved);
             }
             return samples;
           })
           .catch(() => []);
+        const history = [];
+        const prior = [];
+        for (const saved of savedFrames) {
+          if (saved.observedAt >= frame.observedAt || saved.observedAt < frame.observedAt - 3600000)
+            continue;
+          if (scope === 'all' && saved.venue !== 'all') continue;
+          const contracts =
+            scope === 'all'
+              ? saved.contracts
+              : saved.contracts.filter((c) => (c.venue ?? saved.venue) === scope);
+          if (!contracts.length) continue;
+          const sample = { ...saved, contracts };
+          prior.push(exposureMarks(sample));
+          const row = historyRow(sample, surface.prices, model);
+          if (row) history.push(row);
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
         const first = surface.columns[0]!;
         return ExposureResponseSchema.parse({
           ...surface,
+          history,
           ...exposurePanels(frame, surface.referenceSpot, prior),
           ...audit,
           expiries,

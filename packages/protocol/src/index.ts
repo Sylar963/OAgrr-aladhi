@@ -714,3 +714,5 @@ export {
   PaperTradeFollowSchema,
   type PaperTradeFollowDto,
 } from './paper-follow.js';
+export { ExposureFrameSchema, type ExposureFrame } from './exposure-frame.js';
+export {ExposureTimelineSchema,ExposureQuerySchema, ExposureResponseSchema, type ExposureResponse} from './exposure-surface.js';

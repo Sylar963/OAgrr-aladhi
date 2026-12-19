@@ -12,7 +12,7 @@
     }
   ],
   "installCommand": "pnpm install --frozen-lockfile",
-  "buildCommand": "pnpm --filter @oggregator/protocol build && pnpm --filter @oggregator/landing build && pnpm --filter @oggregator/web build",
+  "buildCommand": "pnpm --filter @oggregator/protocol build && pnpm --filter @oggregator/landing build && VITE_BTC_EXPOSURE_LIVE=1 pnpm --filter @oggregator/web build",
   "rewrites": [
     {
       "source": "/(.*)",

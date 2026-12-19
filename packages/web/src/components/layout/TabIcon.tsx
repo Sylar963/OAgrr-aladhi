@@ -9,6 +9,7 @@ const PATHS: Record<NavIconName, ReactNode> = {
   chain: <path d="M10 2.5 17.5 10 10 17.5 2.5 10ZM2.5 10h15M10 2.5v15" />,
   surface: <path d="M2.5 15c2.5-7 4.5-10 7.5-10s5 3 7.5 10M2.5 15h15M6 10.5c2.5 1.5 5.5 1.5 8 0" />,
   gex: <path d="M3 3.5v13h14M7 16.5v-5M11 16.5V6M15 16.5V9.5" />,
+  exposure: <path d="M2 5h5m3 0h8M2 10h10m3 0h3M2 15h3m3 0h10" />,
   flow: <path d="M11 2.5 4.5 11.5H10l-1 6 6.5-9H10Z" />,
   sectors: <path d="M3 3h6v6H3ZM11 3h6v6h-6ZM3 11h6v6H3ZM11 11h6v6h-6Z" />,
   architect: (

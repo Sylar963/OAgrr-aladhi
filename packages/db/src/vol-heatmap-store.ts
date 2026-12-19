@@ -17,6 +17,7 @@ const HOUR_MS = 3_600_000;
 const INSERT_BATCH_SIZE = 250;
 
 interface VolHeatmapStoreOptions {
+  afterDailySync?: (pool: Pool) => Promise<void>;
   cachePath: string;
   connectionString?: string | undefined;
   pool?: Pool;
@@ -150,5 +151,6 @@ export class VolHeatmapHistoryStore {
     await this.pool.query('DELETE FROM vol_heatmap_columns WHERE slot_ts < $1', [
       new Date(this.now() - VOL_HEATMAP_RETENTION_MS),
     ]);
+    try { await this.options.afterDailySync?.(this.pool); } catch (err) { this.log.warn({err:String(err)}, "daily exposure upload failed"); }
   }
 }

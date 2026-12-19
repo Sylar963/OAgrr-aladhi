@@ -1,3 +1,4 @@
+import { ExposureRecorder } from './exposure-recorder.js';
 import { NewsImpact } from './news-impact.js';
 import {
   BlockTradeRuntime,
@@ -141,8 +142,12 @@ const marketDataDbFlushIntervalMs = parseNonNegativeMs(
   DAY_MS,
   'MARKET_DATA_DB_FLUSH_INTERVAL_MS',
 );
+export const exposureRecorder = process.env['BTC_EXPOSURE_RECORD'] === '1'
+  ? new ExposureRecorder(async () => (await aggregatedSpotRuntime.getCandles('BTC', 60, 65)).candles,()=>flowService.getTrades('BTC'))
+  : null;
 export const volHeatmapRuntime = process.env['VOL_HEATMAP'] === '0' ? null : new VolHeatmapRuntime({
   history: new VolHeatmapHistoryStore({
+    afterDailySync: async (pool) => { await exposureRecorder?.archive.pushDuringDailySync(pool); },
     cachePath: process.env['VOL_HEATMAP_CACHE_PATH'] ?? '.cache/vol-heatmap.ndjson',
     connectionString: databaseUrl,
     flushIntervalMs: marketDataDbFlushIntervalMs,
@@ -758,6 +763,7 @@ export async function bootstrapServices(log: FastifyBaseLogger) {
     log.warn({ err: String(err) }, 'dealer book service failed');
   }
 
+  exposureRecorder?.start();
   await volHeatmapRuntime?.start(['BTC', 'ETH']);
 
   // Not awaited: the one-time storage hydrate must not hold up readiness.

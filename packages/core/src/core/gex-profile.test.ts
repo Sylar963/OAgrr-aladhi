@@ -1,3 +1,5 @@
+import { computeExposureSurface } from './exposure-surface.js';
+import { captureExposure } from './exposure-frame.js';
 import { describe, expect, it } from 'vitest';
 import type { DealerPosition } from './dealer-book.js';
 import { computeGex, type EnrichedStrike, type VenueQuote } from './enrichment.js';
@@ -230,5 +232,49 @@ describe('combineGexProfile', () => {
       { movePct: 0, gexUsdMillions: 5 },
       { movePct: 0.005, gexUsdMillions: 1 },
     ]);
+  });
+});
+
+it('audits missing book and IV separately from raw usable OI and drops expired contracts', () => {
+  const call = contract(SPOT, 'call');
+  call.greeks.markIv = 0.6;
+  call.quote.openInterest = 4;
+  call.quote.timestamp = NOW;
+  const put = contract(SPOT, 'put');
+  put.quote.openInterest = 0;
+  put.quote.timestamp = NOW - 90_000;
+  const expired = { ...call, expiryTs: NOW };
+  const chain = {
+    venue: 'deribit' as const,
+    underlying: 'BTC',
+    expiry: call.expiry,
+    asOf: NOW,
+    contracts: { call, put, expired },
+  };
+  const { frame, audit } = captureExposure(chain, () => undefined, NOW);
+  expect(audit).toMatchObject({
+    contracts: 2, missingIv: 1, missingOi: 0, unmatched: 2, staleQuotes: 1, usableOiBtc: 4,
+  });
+  expect(frame.contracts[0]?.book).toBeNull();
+  expect(() => captureExposure(chain, () => undefined, EXPIRY)).toThrow();
+});
+
+it('matches the unanchored GEX profile at all 81 prices above the time floor', () => {
+  const { rows, strikes } = fixture();
+  const expected = computeGexProfile(rows, strikes, SPOT, EXPIRY, undefined, NOW);
+  const contracts = Object.fromEntries(LEGS.map(({ strike, right, oi, iv }) => {
+    const c = contract(strike, right);
+    c.quote.openInterest = oi;
+    c.quote.timestamp = NOW;
+    c.greeks.markIv = iv;
+    return [c.symbol, c];
+  }));
+  const { frame } = captureExposure({
+    venue: 'deribit', underlying: 'BTC', expiry: '2026-11-17', asOf: NOW, contracts,
+  }, () => undefined, NOW);
+  const { columns } = computeExposureSurface(frame, { model: 'conventional', times: [NOW] });
+  expect(columns[0]!.cells).toHaveLength(81);
+  expected.forEach((point, i) => {
+    expect(columns[0]!.cells[i]!.gexUsdPerPct / 1e6).toBeCloseTo(point.gexUsdMillions, 8);
   });
 });

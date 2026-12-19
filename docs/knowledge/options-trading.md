@@ -1150,3 +1150,74 @@ Quantity changes are presentation only and do not change the trigger. Flow-style
 the shared preference and cue family, with tier intensity based on this reference quantity,
 not a claim about actual trade size. These are UI/normalization derivations with regression
 checks; no new external sources, book passages, execution rules or performance evidence.
+
+## BTC exposure surface engineering validation (2026-12-19 UTC)
+
+The offline engine in `packages/core/src/core/exposure-surface.ts` projects one captured
+Deribit BTC frame. It holds mark IV by strike, relative forward basis and inferred
+positions fixed. A common percentage shock scales each contract's spot and forward.
+The first usable spot labels the price axis. IV is fractional. Settlement removes
+each contract at its timestamp. The legacy one-hour GEX floor remains confined to
+the existing profile. Estimated settlement timestamps and old quotes require
+visible warnings in the consuming UI.
+
+For the existing forward-based gamma convention, dollar GEX per 1% is signed
+BTC quantity times gamma times spot squared times 0.01. In the zero-rate
+forward model, differentiating call delta N(d1) or put delta N(d1) minus one
+with respect to elapsed hours gives phi(d1) times d2 divided by twice the
+hours remaining. Multiply by signed BTC quantity for BTC per hour. Its negative
+times scenario spot is a hypothetical delta-neutral rebalance in USD per hour.
+This is an instantaneous rate. Integrating a full hour near expiry requires
+repricing along the path and stopping at settlement.
+
+Flow mode requires a matched book with positive current OI. Books older than
+30 minutes or observed after capture cannot supply positions. Other unmatched
+legs use the conventional call-long, put-short assumption when some coverage
+exists. Flow share weights attribution by absolute gamma contributions.
+Gross mode hides directional outputs. A missing cell is unavailable. Signed
+crossings use linear interpolation and extrema use strict grid neighbors.
+The underResolved flag warns when a strike's local price step exceeds its
+one-standard-deviation fractional move. Refine the grid before interpreting
+narrow peaks.
+
+Engineering tests compare the 81-point current slice with the legacy unanchored
+profile above one hour and check analytical charm against centered delta
+differences at 30 and 60 seconds. A synthetic 100-contract check at 60% IV
+and eight hours remaining placed the first-column gamma crossing at USD
+49,850.16 on 81 points and USD 49,850.46 on 801 points. This example does
+not bound interpolation error on other books. No participant identities,
+realized hedging flows, trading costs or predictive returns were measured.
+
+## Exposure replay and open interest reconciliation (2026-12-19 UTC)
+
+The exposure surface reconciles a valid book snapshot against current OI between
+dealer ticks. If OI falls, it scales the signed position and attributed quantity
+by current OI divided by book OI. If OI rises, only the increment uses the
+conventional call-long or put-short prior. This is a modeling assumption.
+The dashboard counts partially inferred contracts among fallback contracts.
+A book with zero prior OI cannot anchor a signed flow estimate.
+
+Replay uses capture timestamps, recorded books and candles completed by the
+capture cutoff. The one-hour history reprices prior frames on the selected
+absolute price grid within each recorded frame's support. The tests cover
+future frame exclusion, gaps, settlement, signed quantity reconciliation and
+reproducibility after restoring compressed frames. They validate software
+behavior and provide no evidence of predictive returns.
+
+## Deribit exposure panels (2026-12-19 UTC)
+
+The implied range is spot plus or minus spot times annualized ATM IV times
+the square root of the projected interval in 365-day years. ATM is the mean
+of available marks at the nearest strike to spot, including ties. Mark IV
+must be positive and timestamped within 60 seconds of the frame. The band
+holds IV fixed and starts at zero width. Its realized coverage is untested.
+
+The taker panel uses up to one hour of the in-memory Deribit BTC tape,
+filtered to the frame's expiry and instruments. It estimates delta with
+trade IV and the trade index as a zero-basis forward proxy. Signed delta
+times the BTC amount is positive for bought calls and sold puts. The test
+pairs a bought call with a sold put under identical inputs and verifies one
+BTC of net delta for one BTC on each side. Missing IDs, missing IV or index,
+block and identified combo legs are excluded. Buffer truncation, feed gaps,
+basis and participant ambiguity limit interpretation. These observations
+cannot establish customer identity, actual hedge trades or future returns.

@@ -1,0 +1,275 @@
+.root {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  background: #0b1019;
+  color: #dce7f1;
+  padding: 14px;
+  font:
+    12px / 1.5 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.controls,
+.readout,
+.switcher {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.controls strong {
+  font-size: 16px;
+  margin-right: auto;
+}
+.controls span,
+.info {
+  color: #9baec1;
+}
+.controls button,
+.controls select,
+.switcher button {
+  font: inherit;
+  background: #141e2e;
+  border: 1px solid #293849;
+  color: inherit;
+  padding: 5px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.root button[aria-pressed="true"],
+.root button:hover {
+  color: #82ebce;
+  background: #13332f;
+  border-color: #357065;
+}
+.root button:disabled {
+  opacity: 0.4;
+}
+.info b,
+.readout b {
+  color: #73dcca;
+}
+.board {
+  flex: 1;
+  min-height: 320px;
+  display: grid;
+  grid-template-columns: 1fr minmax(110px, 15%) 1fr;
+  gap: 2px;
+  outline-offset: 3px;
+}
+.plot,
+.book {
+  display: grid;
+  grid-template-rows: 36px 1fr 26px;
+  min-width: 0;
+  background: #101926;
+}
+.plot header,
+.book header,
+.plot footer,
+.book footer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+.plot header span {
+  margin-left: auto;
+  font: 11px monospace;
+}
+.plot header i {
+  height: 6px;
+  width: 62px;
+  background: linear-gradient(90deg, #f24457, #172233, #2adaaa);
+}
+.plot[data-metric="charm"] i {
+  background: linear-gradient(90deg, #00c7ed, #172233, #ffb72a);
+}
+.field {
+  position: relative;
+  overflow: hidden;
+  background: #0e1520;
+  min-height: 0;
+}
+.field canvas {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+.field small {
+  position: absolute;
+  left: 2%;
+  top: 5%;
+  color: #96a9b8;
+  max-width: 25%;
+}
+.horizontal,
+.vertical {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0.8;
+}
+.horizontal {
+  width: 100%;
+  border-top: 1px dashed #edf5ff;
+}
+.vertical {
+  height: 100%;
+  border-left: 1px dashed #edf5ff;
+}
+.plot footer,
+.book footer {
+  font: 11px monospace;
+  color: #9eb2c7;
+  position: relative;
+}
+.plot footer span:nth-child(2) {
+  position: absolute;
+  left: 30%;
+  transform: translateX(-50%);
+}
+.plot footer span:last-child {
+  margin-left: auto;
+}
+.book header,
+.book footer {
+  justify-content: center;
+}
+.book .field {
+  background: linear-gradient(90deg, #111b29 49.6%, #435268 50%, #111b29 50.4%);
+}
+.book i,
+.book span {
+  position: absolute;
+  transform: translateY(-50%);
+}
+.book i {
+  height: 5px;
+  background: #629aff;
+}
+.book span {
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: #101926dc;
+  padding: 1px 3px;
+  color: #bccde1;
+  font: 11px monospace;
+  pointer-events: none;
+}
+.book span:first-of-type {
+  transform: translate(-50%, 0);
+}
+.book span:last-of-type {
+  transform: translate(-50%, -100%);
+}
+.readout {
+  background: #121f30;
+  border-left: 3px solid #5cccb3;
+  padding: 10px;
+  gap: 8px 20px;
+  font: 12px monospace;
+}
+.switcher {
+  display: none;
+}
+.root[data-gross="true"] .board {
+  grid-template-columns: 1fr 18%;
+}
+@container (max-width: 850px) {
+  .switcher {
+    display: flex;
+  }
+  .root[data-selected="gamma"] .plot[data-metric="charm"],
+  .root[data-selected="charm"] .plot[data-metric="gamma"] {
+    display: none;
+  }
+  .board,
+  .root[data-gross="true"] .board {
+    grid-template-columns: 1fr 76px;
+  }
+  .book {
+    grid-column: 2;
+    grid-row: 1;
+    font-size: 10px;
+  }
+  .book header,
+  .book footer {
+    padding: 0;
+  }
+  .plot header {
+    gap: 4px;
+    padding: 0 5px;
+    font-size: 11px;
+  }
+  .plot header i {
+    width: 28px;
+  }
+  .plot footer {
+    font-size: 10px;
+    padding: 0 4px;
+  }
+  .controls strong {
+    width: 100%;
+  }
+}
+.timeline {
+  flex: 1;
+  min-width: 100px;
+  accent-color: #70e1c4;
+}
+.controls b {
+  color: #ffd477;
+}
+.support {
+  display: grid;
+  grid-template-columns: 1fr minmax(168px, 20%) 1fr;
+  gap: 3px;
+}
+.support section {
+  min-width: 0;
+  background: #101926;
+  padding: 10px 12px;
+}
+.support p {
+  color: #a7bacc;
+  margin: 5px 0;
+}
+.support b {
+  display: block;
+  color: #81e7cd;
+  font-size: 15px;
+  margin-top: 12px;
+}
+.support svg {
+  display: block;
+  width: 100%;
+  height: 62px;
+  background: #0d1521;
+}
+.pickers {
+  display: flex;
+  gap: 8px;
+  margin: 5px 0;
+  flex-wrap: wrap;
+}
+.pickers select {
+  max-width: 145px;
+  background: #162434;
+  border: 1px solid #293849;
+  color: inherit;
+  font: 11px monospace;
+}
+@container (max-width: 850px) {
+  .support {
+    grid-template-columns: 1fr;
+  }
+}

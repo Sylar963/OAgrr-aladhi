@@ -18,6 +18,7 @@ const TAB_VIEWS: Record<TabId, ComponentType> = {
   sectors: lazy(() => import('@features/sectors').then((m) => ({ default: m.SectorsView }))),
   analytics: lazy(() => import('@features/analytics').then((m) => ({ default: m.AnalyticsView }))),
   gex: lazy(() => import('@features/gex').then((m) => ({ default: m.GexView }))),
+  exposure: lazy(() => import('@features/exposure-surface/ExposureView')),
   news: lazy(() => import('@features/news').then((m) => ({ default: m.NewsView }))),
 };
 

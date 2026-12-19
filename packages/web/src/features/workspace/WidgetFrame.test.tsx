@@ -1,4 +1,4 @@
-import { TABS, type TabId, WIDGET_TRAITS, type WidgetKind } from '@lib/tabs';
+import { isCardKind, TABS, type TabId, WIDGET_TRAITS, type WidgetKind } from '@lib/tabs';
 import { useAppStore } from '@stores/app-store';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -45,6 +45,7 @@ vi.mock('@features/analytics', () => ({
   DvolHeatmapWidget: () => <div>card:dvol-heatmap</div>,
 }));
 vi.mock('@features/gex', () => ({ GexView: () => <div>view:gex</div> }));
+vi.mock('@features/exposure-surface/ExposureView', () => ({ default: () => <div>view:exposure</div> }));
 vi.mock('@features/news', () => ({ NewsView: () => <div>view:news</div> }));
 vi.mock('@features/premium-spikes', () => ({
   PremiumSpikesPanel: () => <div>card:premium-spikes</div>,
@@ -115,7 +116,7 @@ describe('card widgets', () => {
   afterEach(cleanup);
 
   const cardKinds = (Object.keys(WIDGET_TRAITS) as WidgetKind[]).filter(
-    (kind) => !TABS.some((tab) => tab.id === kind),
+    isCardKind,
   );
 
   it('lists twenty cards', () => {

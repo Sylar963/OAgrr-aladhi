@@ -263,3 +263,4 @@ export {
   DeferredPaperTradeMarkStore,
   type DeferredPaperTradeMarkOptions,
 } from './deferred-paper-trade-mark-store.js';
+export { ExposureArchive } from './exposure-archive.js';

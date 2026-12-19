@@ -31,6 +31,7 @@ import {
   dealerBookService,
   disposeServiceStores,
   dvolService,
+  exposureRecorder,
   volHeatmapRuntime,
   orderBookRuntime,
   publicDepthRuntime,
@@ -238,6 +239,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     spotCandleService.dispose();
     aggregatedSpotRuntime.dispose();
     dvolService.dispose();
+    await exposureRecorder?.dispose();
     await volHeatmapRuntime?.dispose();
     unsubscribeBookAuth();
     await orderBookRuntime?.dispose();

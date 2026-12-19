@@ -151,3 +151,19 @@ describe('VolHeatmapHistoryStore', () => {
     expect(await restarted.loadSince(NOW)).toEqual([row(NOW, 'ETH')]);
   });
 });
+
+it('only hands exposure uploads an already active pool during successful market sync', async () => {
+  const db = database();
+  const afterDailySync = vi.fn(async () => {
+    expect(db.query).toHaveBeenCalled();
+    throw new Error('archive unavailable');
+  });
+  const history = store({ cachePath: cachePath(), pool: db as unknown as Pool, afterDailySync });
+  history.append(row());
+  expect(db.query).not.toHaveBeenCalled();
+  expect(afterDailySync).not.toHaveBeenCalled();
+  await history.flush();
+  expect(afterDailySync).toHaveBeenCalledWith(db);
+  await history.dispose();
+  expect(afterDailySync).toHaveBeenCalledTimes(1);
+});

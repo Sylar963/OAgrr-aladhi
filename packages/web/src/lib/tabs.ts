@@ -12,6 +12,7 @@ export type TabId =
   | 'flow'
   | 'analytics'
   | 'gex'
+  | 'exposure'
   | 'news'
   | 'sectors';
 
@@ -77,6 +78,7 @@ export const WIDGET_TRAITS: Record<WidgetKind, WidgetTraits> = {
   surface: { chainFeed: false, requiresAccount: false, mobileToolbar: true },
   flow: { chainFeed: false, requiresAccount: false, mobileToolbar: true },
   gex: { chainFeed: false, requiresAccount: false, mobileToolbar: true },
+  exposure: { chainFeed: false, requiresAccount: false, mobileToolbar: false },
   trading: { chainFeed: false, requiresAccount: true, mobileToolbar: false },
   portfolio: { chainFeed: false, requiresAccount: true, mobileToolbar: false },
   social: { chainFeed: false, requiresAccount: true, mobileToolbar: false },
@@ -86,7 +88,7 @@ export const WIDGET_TRAITS: Record<WidgetKind, WidgetTraits> = {
 };
 
 export function isWidgetKind(value: string): value is WidgetKind {
-  return Object.hasOwn(WIDGET_TRAITS, value);
+  return (value !== 'exposure' || import.meta.env.VITE_BTC_EXPOSURE_LIVE === '1') && Object.hasOwn(WIDGET_TRAITS, value);
 }
 
 export function isCardKind(kind: WidgetKind): kind is CardKind {
@@ -99,6 +101,7 @@ export const TABS: readonly TabDef[] = [
   { id: 'chain', label: 'Chain', slug: 'chain', group: 'market' },
   { id: 'surface', label: 'Volatility', slug: 'volatility', group: 'market' },
   { id: 'gex', label: 'GEX', slug: 'gex', group: 'market' },
+  ...(import.meta.env.VITE_BTC_EXPOSURE_LIVE === '1' ? [{ id: 'exposure', label: 'BTC Exposure', slug: 'exposure', group: 'market' } as const] : []),
   { id: 'flow', label: 'Flow', slug: 'flow', group: 'market', badge: 'LIVE' },
   { id: 'sectors', label: 'Sectors', slug: 'sectors', group: 'market', badge: 'NEW' },
   { id: 'architect', label: 'Builder', slug: 'builder', group: 'trade' },
@@ -115,6 +118,7 @@ const tabMessages = defineMessages(
     chain: 'Chain',
     surface: 'Volatility',
     gex: 'GEX',
+    exposure: 'BTC Exposure',
     flow: 'Flow',
     sectors: 'Sectors',
     architect: 'Builder',
@@ -129,6 +133,7 @@ const tabMessages = defineMessages(
     chain: 'Cadena',
     surface: 'Volatilidad',
     gex: 'GEX',
+    exposure: 'BTC Exposure',
     flow: 'Flujo',
     sectors: 'Sectores',
     architect: 'Constructor',

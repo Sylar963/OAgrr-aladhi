@@ -1,4 +1,5 @@
-import { impliedRange, priceChannel, liveCandles, type StreamBar } from './displayData';
+import { useExposureCandles } from './useExposureCandles';
+import { impliedRange, priceChannel, type StreamBar } from './displayData';
 import { nodePaths, nodeColor } from './nodePaths';
 import { useSpotBars } from '@hooks/useLiveSpotOverlay';
 import { VENUE_IDS } from '@oggregator/protocol';
@@ -382,12 +383,12 @@ export default function ExposureView() {
     refetchInterval: 30000,
   });
   const data = query.data;
-  const { spot: liveSpot, bars } = useMemo(
-    () =>
-      replay
-        ? { spot: null, bars: data?.replay?.candles ?? [] }
-        : liveCandles(history.data ?? [], stream, Date.now(), history.dataUpdatedAt),
-    [replay, data, history.data, history.dataUpdatedAt, stream, query.dataUpdatedAt],
+  const { spot: liveSpot, bars } = useExposureCandles(
+    replay,
+    data?.replay?.candles,
+    history.data,
+    history.dataUpdatedAt,
+    stream,
   );
   const spot = liveSpot ?? data?.referenceSpot ?? null;
   const range = useMemo(

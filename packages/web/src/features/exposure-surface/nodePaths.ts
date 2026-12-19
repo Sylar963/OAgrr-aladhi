@@ -37,11 +37,16 @@ export function nodePaths(
       const levels = col.underResolved ? [] : (col.nodes?.[metric][kind] ?? []);
       const directions =
         kind === 'crossings'
-          ? levels.map((price) => {
+          ? levels.map((price, i) => {
+              const direction = col.nodes?.[metric].directions?.[i];
+              if (direction !== undefined) return direction;
               const above = prices.findIndex((p) => p > price);
               const cell = col.cells[above];
-              return Math.sign(
-                (metric === 'gamma' ? cell?.gexUsdPerPct : cell?.charmBtcPerHour) ?? 0,
+              // Older servers omit directions. Each intervening crossing flips the coarse sign.
+              const flips = levels.slice(i + 1).filter((p) => p < prices[above]!).length;
+              return (
+                (flips % 2 ? -1 : 1) *
+                Math.sign((metric === 'gamma' ? cell?.gexUsdPerPct : cell?.charmBtcPerHour) ?? 0)
               );
             })
           : [];

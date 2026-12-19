@@ -17,11 +17,14 @@ export const ExposureQuerySchema = z
   })
   .strict();
 const number = z.number().finite();
-const nodes = z.object({
-  crossings: z.array(number),
-  peaks: z.array(number),
-  troughs: z.array(number),
-});
+const nodes = z
+  .object({
+    crossings: z.array(number),
+    directions: z.array(z.union([z.literal(-1), z.literal(1)])).optional(),
+    peaks: z.array(number),
+    troughs: z.array(number),
+  })
+  .refine((n) => !n.directions || n.directions.length === n.crossings.length);
 const cell = z.object({
   gexUsdPerPct: number,
   charmBtcPerHour: number.nullable(),

@@ -91,6 +91,7 @@ it('keeps missing and future inputs out of the signed model', () => {
 it('preserves multiple crossings and ignores flat zero intervals', () => {
   expect(exposureNodes([1, 2, 3, 4, 5, 6, 7, 8], [-1, 1, 0, -1, 0, 0, 1, -1])).toEqual({
     crossings: [1.5, 3, 7.5],
+    directions: [1, -1, -1],
     peaks: [2, 7],
     troughs: [4],
   });

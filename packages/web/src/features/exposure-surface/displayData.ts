@@ -2,6 +2,7 @@ import type { ExposureResponse } from '@oggregator/protocol';
 
 type Bar = NonNullable<ExposureResponse['replay']>['candles'][number];
 export type StreamBar = { bar: Bar; received: number };
+export const spotLifetime = 10000;
 
 export function liveCandles(history: Bar[], stream: StreamBar[], now: number, historyAt = now) {
   const bars = new Map(history.map((bar) => [bar.timestamp, bar]));
@@ -9,7 +10,7 @@ export function liveCandles(history: Bar[], stream: StreamBar[], now: number, hi
   let spot: number | null = null;
   for (const { bar, received } of stream) {
     if (bar.timestamp > minute) continue;
-    if (bar.timestamp === minute && now - received < 10000) {
+    if (bar.timestamp === minute && now - received < spotLifetime) {
       spot = bar.close;
       bars.set(bar.timestamp, bar);
     } else if (

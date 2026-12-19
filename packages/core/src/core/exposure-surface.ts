@@ -30,20 +30,26 @@ function ordered(values: readonly number[], min: number, maxCount: number) {
 
 export function exposureNodes(prices: readonly number[], values: readonly number[]) {
   const crossings: number[] = [];
+  const directions: (1 | -1)[] = [];
   const peaks: number[] = [];
   const troughs: number[] = [];
   for (let i = 1; i < values.length; i++) {
     const a = values[i - 1]!,
       b = values[i]!,
       c = values[i + 1];
-    if (Math.sign(a) * Math.sign(b) < 0)
+    if (Math.sign(a) * Math.sign(b) < 0) {
       crossings.push(prices[i - 1]! + (prices[i]! - prices[i - 1]!) * (a / (a - b)));
+      directions.push(b > 0 ? 1 : -1);
+    }
     if (c === undefined) continue;
-    if (b === 0 && Math.sign(a) * Math.sign(c) < 0) crossings.push(prices[i]!);
+    if (b === 0 && Math.sign(a) * Math.sign(c) < 0) {
+      crossings.push(prices[i]!);
+      directions.push(c > 0 ? 1 : -1);
+    }
     if (b > a && b > c) peaks.push(prices[i]!);
     if (b < a && b < c) troughs.push(prices[i]!);
   }
-  return { crossings, peaks, troughs };
+  return { crossings, directions, peaks, troughs };
 }
 
 function prepareSurface(frame: ExposureFrame, options: SurfaceOptions = {}) {

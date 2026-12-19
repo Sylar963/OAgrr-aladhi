@@ -64,3 +64,16 @@ it('pairs green with Gamma peaks and yellow with Gamma troughs independently of 
   expect(nodeColor('charm', 'peaks')).toBe('#ffd16e');
   expect(nodeColor('charm', 'troughs')).toBe('#73eaff');
 });
+
+it('tracks refined crossings when a second crossing moves past the coarse sample', () => {
+  function refined(time: number, crossings: number[], directions: (1 | -1)[], above: number) {
+    const col = column(time, crossings);
+    col.cells[1]!.gexUsdPerPct = above;
+    return { ...col, nodes: { ...col.nodes, gamma: { ...col.nodes.gamma, directions } } };
+  }
+  const prices = [50000, 50250, 50500];
+  const first = refined(1, [50125, 50225], [-1, 1], 1);
+  const next = refined(2, [50125, 50275], [-1, 1], -1);
+  expect(nodePaths({ prices, columns: [first, next] }, 'gamma')).toHaveLength(2);
+  expect(nodePaths({ prices, columns: [first, refined(2, [50125], [1], 1)] }, 'gamma')).toEqual([]);
+});

@@ -7,10 +7,17 @@ import {
   type ExposureModel,
 } from '@oggregator/core';
 import type { ExposureArchive } from '@oggregator/db';
-import { ExposureResponseSchema, type ExposureResponse } from '@oggregator/protocol';
+import {
+  ExposureResponseSchema,
+  type ExposureResponse,
+  type ExposureFrame,
+} from '@oggregator/protocol';
 import { ResponseCache } from './response-cache.js';
 
 export function exposureReplay(archive: Pick<ExposureArchive, 'timeline' | 'readAt'>) {
+  const frames = new ResponseCache<ExposureFrame>(120000, 32);
+  const read = (at: number, expiry: string) =>
+    frames.get(expiry + ':' + at, () => archive.readAt(at, expiry));
   const cache = new ResponseCache<ExposureResponse>(60000, 12);
   return async (at: number, expiry: string, model: ExposureModel) => {
     const entries = (await archive.timeline()).filter(
@@ -20,7 +27,7 @@ export function exposureReplay(archive: Pick<ExposureArchive, 'timeline' | 'read
     if (!selected || at - selected.observedAt >= 300000) return null;
     return cache
       .get(selected.expiry + ':' + selected.observedAt + ':' + model, async () => {
-        const frame = await archive.readAt(selected.observedAt, selected.expiry);
+        const frame = await read(selected.observedAt, selected.expiry);
         const expiryTs = Math.min(...frame.contracts.map((c) => c.expiryTs));
         const surface = await computeLiveExposure(frame, model);
         const history = [];
@@ -29,19 +36,11 @@ export function exposureReplay(archive: Pick<ExposureArchive, 'timeline' | 'read
           .slice(0, -1)
           .filter((e) => e.expiry === selected.expiry && e.observedAt > frame.observedAt - 3600000)
           .slice(-12)) {
-          const prior = await archive.readAt(entry.observedAt, entry.expiry).catch(() => null);
+          const prior = await read(entry.observedAt, entry.expiry).catch(() => null);
           if (!prior || prior.venue !== frame.venue) continue;
           marks.push(exposureMarks(prior));
-          if (!surface.prices.length) continue;
-          const times = [prior.observedAt];
-          const base = computeExposureSurface(prior, { model, times, moves: [0] }).referenceSpot;
-          if (!base) continue;
-          const moves = surface.prices.map((p) => p / base - 1);
-          const slice = computeExposureSurface(prior, { model, moves, times }).columns[0]!;
-          history.push({
-            time: prior.observedAt,
-            cells: slice.cells.map((c, i) => (Math.abs(moves[i]!) <= 0.20000001 ? c : null)),
-          });
+          const row = historyRow(prior, surface.prices, model);
+          if (row) history.push(row);
         }
         const audit = auditExposure(frame);
         return ExposureResponseSchema.parse({
@@ -60,5 +59,18 @@ export function exposureReplay(archive: Pick<ExposureArchive, 'timeline' | 'read
         });
       })
       .then((result) => (at < result.expiryTs ? result : null));
+  };
+}
+
+export function historyRow(prior: ExposureFrame, prices: readonly number[], model: ExposureModel) {
+  if (!prices.length) return null;
+  const times = [prior.observedAt];
+  const base = computeExposureSurface(prior, { model, times, moves: [0] }).referenceSpot;
+  if (!base) return null;
+  const moves = prices.map((p) => p / base - 1);
+  const slice = computeExposureSurface(prior, { model, moves, times }).columns[0]!;
+  return {
+    time: prior.observedAt,
+    cells: slice.cells.map((c, i) => (Math.abs(moves[i]!) <= 0.20000001 ? c : null)),
   };
 }

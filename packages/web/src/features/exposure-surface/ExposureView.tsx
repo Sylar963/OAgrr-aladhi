@@ -1,10 +1,11 @@
-import { nodePaths } from './nodePaths';
+import { impliedRange, priceChannel, liveCandles, type StreamBar } from './displayData';
+import { nodePaths, nodeColor } from './nodePaths';
 import { useSpotBars } from '@hooks/useLiveSpotOverlay';
 import { VENUE_IDS } from '@oggregator/protocol';
-import ExposurePanels, { rangeAt } from './ExposurePanels';
+import ExposurePanels from './ExposurePanels';
 import { Replay, type Selection } from './Replay';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchJson } from '@lib/http';
 import { ExposureResponseSchema, type ExposureResponse } from '@oggregator/protocol';
 import { z } from 'zod';
@@ -41,10 +42,31 @@ type Props = {
   row: number;
   inspect: (i: number, r: number) => void;
   nodes: boolean;
+  showRange: boolean;
+  showZeros: boolean;
+  range: ReturnType<typeof impliedRange>;
+  channel: ReturnType<typeof priceChannel>;
+  spot: number | null;
   locked: ExposureResponse | null;
 };
 
-function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locked }: Props) {
+function Plot({
+  data,
+  metric,
+  bars,
+  low,
+  high,
+  index,
+  row,
+  inspect,
+  nodes,
+  locked,
+  showRange,
+  showZeros,
+  range,
+  channel,
+  spot,
+}: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const { columns, prices, observedAt } = data;
   const gamma = metric === 'gamma';
@@ -58,7 +80,9 @@ function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locke
     ),
   );
   const end = columns.at(-1)!.time;
-  const x = (t: number) => 0.3 + (0.7 * (t - observedAt)) / Math.max(1, end - observedAt);
+  const divider = Math.min(0.86, Math.max(0.3, 3600000 / (3600000 + end - observedAt)));
+  const x = (t: number) =>
+    divider + ((1 - divider) * (t - observedAt)) / Math.max(1, end - observedAt);
   const y = (p: number) => (prices[high]! - p) / (prices[high]! - prices[low]!);
   useEffect(() => {
     const canvas = ref.current!;
@@ -95,10 +119,10 @@ function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locke
       const dy = h / (high - low);
       ctx.save();
       ctx.beginPath();
-      ctx.rect(0.3 * w, 0, w * 0.7, h);
+      ctx.rect(divider * w, 0, w * (1 - divider), h);
       ctx.clip();
-      const dx = 0.7 * w * Math.min(1, 300000 / Math.max(1, end - observedAt));
-      ctx.drawImage(raster, 0.3 * w - dx / 2, -dy / 2, dx * columns.length, h + dy);
+      const dx = (1 - divider) * w * Math.min(1, 300000 / Math.max(1, end - observedAt));
+      ctx.drawImage(raster, divider * w - dx / 2, -dy / 2, dx * columns.length, h + dy);
       if (!columns.at(-1)?.cells.some(Boolean)) {
         const last = x(columns.at(-2)?.time ?? observedAt);
         ctx.clearRect((w * (last + 1)) / 2, 0, w, h);
@@ -106,6 +130,7 @@ function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locke
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
       for (const { kind, points } of paths) {
+        if (kind === 'crossings' && !showZeros) continue;
         const first = points[0]!;
         ctx.beginPath();
         ctx.moveTo(x(first.time) * w, y(first.price) * h);
@@ -130,50 +155,74 @@ function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locke
         ctx.strokeStyle = '#07121c88';
         ctx.stroke();
         ctx.lineWidth = kind === 'crossings' ? 0.9 : 1.35;
-        ctx.strokeStyle =
-          kind === 'crossings'
-            ? '#e5f1ffad'
-            : kind === 'peaks'
-              ? '#ffd16e'
-              : gamma
-                ? '#6dffbc'
-                : '#73eaff';
-        ctx.stroke();
-      }
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = '#e2edffaf';
-      ctx.setLineDash([6, 5]);
-      for (const side of [0, 1] as const) {
-        ctx.beginPath();
-        for (const c of columns) {
-          const range = rangeAt(data, c.time);
-          if (range) ctx.lineTo(x(c.time) * w, y(range[side]) * h);
-        }
+        ctx.strokeStyle = nodeColor(metric, kind);
         ctx.stroke();
       }
       ctx.restore();
       const start = observedAt - 3600000;
-      for (const past of data.replay?.history ?? []) {
-        const left = (0.3 * w * (past.time - start)) / 3600000;
-        const width = Math.min(w * 0.3 - left, (w * 0.3) / 12);
+      raster.width = 1;
+      const history = data.replay?.history ?? data.history ?? [];
+      history.forEach((past, i) => {
+        const left = Math.round((divider * w * (past.time - start)) / 3600000);
+        const until = Math.min(history[i + 1]?.time ?? observedAt, past.time + 300000);
+        const right = Math.round((divider * w * (until - start)) / 3600000);
+        brush.clearRect(0, 0, 1, raster.height);
         for (let j = low; j <= high; j++) {
           const cell = past.cells[j];
           const v = gamma ? cell?.gexUsdPerPct : cell?.charmBtcPerHour;
           if (v == null || !max) continue;
-          ctx.globalAlpha = Math.min(1, Math.sqrt(Math.abs(v) / max));
-          ctx.fillStyle = gamma ? (v > 0 ? '#2adaaa' : '#f24457') : v > 0 ? '#ffb72a' : '#00c7ed';
-          ctx.fillRect(left, (high - j - 0.5) * dy, width, dy);
+          brush.globalAlpha = Math.min(1, Math.sqrt(Math.abs(v) / max));
+          brush.fillStyle = gamma ? (v > 0 ? '#2adaaa' : '#f24457') : v > 0 ? '#ffb72a' : '#00c7ed';
+          brush.fillRect(0, high - j, 1, 1);
         }
-      }
+        ctx.drawImage(raster, left, -dy / 2, right - left, h + dy);
+      });
       ctx.globalAlpha = 1;
       ctx.fillStyle = '#cfdeec25';
       for (let i = 1; i < 8; i++) ctx.fillRect(0, (i * h) / 8, w, 1);
       ctx.fillStyle = '#dae5ff88';
-      ctx.fillRect(0.3 * w, 0, 1, h);
-      const bw = (0.3 * w) / 60;
+      ctx.fillRect(divider * w, 0, 1, h);
+      const bw = (divider * w) / 60;
+      if (showRange) {
+        ctx.save();
+        ctx.shadowColor = '#051428';
+        ctx.shadowBlur = 2;
+        for (const side of [0, 1] as const) {
+          ctx.strokeStyle = '#78bcff';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          let previous = -Infinity;
+          for (const point of channel) {
+            const px = (divider * w * (point.time - start)) / 3600000;
+            const py = y(point.range[side]) * h;
+            if (point.time - previous > 60000) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+            previous = point.time;
+          }
+          if (range && observedAt - previous <= 60000) ctx.lineTo(divider * w, y(range[side]) * h);
+          ctx.stroke();
+          if (!range) continue;
+          const py = y(range[side]) * h;
+          ctx.strokeStyle = '#78bcffb8';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(divider * w, py);
+          ctx.lineTo(w, py);
+          ctx.stroke();
+          if (py < 7 || py > h - 7) continue;
+          ctx.font = '11px monospace';
+          const label = Math.round(range[side]).toLocaleString('en-US');
+          const width = ctx.measureText(label).width + 8;
+          ctx.fillStyle = '#8bcaff';
+          ctx.fillRect(w - width, py - 7, width, 14);
+          ctx.fillStyle = '#061629';
+          ctx.fillText(label, w - width + 4, py + 4);
+        }
+        ctx.restore();
+      }
       for (const bar of bars) {
         if (bar.timestamp < start || (data.replay && bar.timestamp + 60000 > observedAt)) continue;
-        const px = Math.min(0.3 * w - bw, ((bar.timestamp - start) / 60000) * bw);
+        const px = Math.min(divider * w - bw, ((bar.timestamp - start) / 60000) * bw);
         ctx.fillStyle = bar.close >= bar.open ? '#5eeaca' : '#ff7684';
         ctx.fillRect(px + bw / 2, y(bar.high) * h, 1, (y(bar.low) - y(bar.high)) * h);
         ctx.fillRect(
@@ -183,12 +232,42 @@ function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locke
           Math.max(1, Math.abs(y(bar.open) - y(bar.close)) * h),
         );
       }
+      if (spot && y(spot) > 0 && y(spot) < 1) {
+        const py = y(spot) * h;
+        ctx.strokeStyle = '#b7eee0a6';
+        ctx.setLineDash([2, 4]);
+        ctx.beginPath();
+        ctx.moveTo(0, py);
+        ctx.lineTo(w, py);
+        ctx.stroke();
+        ctx.font = '11px monospace';
+        const label = Math.round(spot).toLocaleString('en-US');
+        const width = ctx.measureText(label).width + 8;
+        ctx.fillStyle = '#137d70';
+        ctx.fillRect(w - width, py - 7, width, 14);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(label, w - width + 4, py + 4);
+      }
     }
     const observer = new ResizeObserver(draw);
     observer.observe(canvas);
     draw();
     return () => observer.disconnect();
-  }, [data, metric, bars, low, high, paths, max]);
+  }, [
+    data,
+    metric,
+    bars,
+    low,
+    high,
+    paths,
+    max,
+    range,
+    channel,
+    showZeros,
+    showRange,
+    divider,
+    spot,
+  ]);
   return (
     <section className={s.plot} data-metric={metric}>
       <header>
@@ -200,9 +279,11 @@ function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locke
         className={s.field}
         onPointerMove={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
+          if (e.clientX - r.left < r.width * divider) return;
           const time =
             observedAt +
-            clamp(((e.clientX - r.left) / r.width - 0.3) / 0.7, 1) * (end - observedAt);
+            clamp(((e.clientX - r.left) / r.width - divider) / (1 - divider), 1) *
+              (end - observedAt);
           let nearest = 0;
           columns.forEach((c, i) => {
             if (Math.abs(c.time - time) < Math.abs(columns[nearest]!.time - time)) nearest = i;
@@ -221,7 +302,7 @@ function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locke
       </div>
       <footer>
         <span>−1h</span>
-        <span>{clock(observedAt)}</span>
+        <span style={{ left: divider * 100 + '%' }}>{clock(observedAt)}</span>
         <span>
           {end === data.expiryTs ? 'Expiry ' : ''}
           {clock(end)} UTC
@@ -231,11 +312,29 @@ function Plot({ data, metric, bars, low, high, index, row, inspect, nodes, locke
   );
 }
 
+function surfaceQuery(model: string, scope: string, at: number | undefined, venue: string) {
+  return {
+    queryKey: ['btc-exposure', model, scope, at, at !== undefined ? 'recorded' : venue],
+    staleTime: at !== undefined ? Infinity : 0,
+    gcTime: at !== undefined ? 10000 : 300000,
+    queryFn: async () =>
+      ExposureResponseSchema.parse(
+        await fetchJson<unknown>(
+          '/exposure-surface?model=' +
+            model +
+            '&expiry=' +
+            scope +
+            (at !== undefined ? '&at=' + at : '&venues=' + venue),
+        ),
+      ),
+  };
+}
+
 export default function ExposureView() {
   const [model, setModel] = useState('flow');
   const [replay, setReplay] = useState(false);
   const [venue, setVenue] = useState('all');
-  const [stream, setStream] = useState<{ bar: Candles[number]; received: number }[]>([]);
+  const [stream, setStream] = useState<StreamBar[]>([]);
   useSpotBars(replay ? null : 'BTC', 60, true, (bar) =>
     setStream((prev) =>
       [
@@ -249,28 +348,27 @@ export default function ExposureView() {
   const [center, setCenter] = useState(40);
   const [cursor, setCursor] = useState<readonly [number, number]>([0, 40]);
   const [metric, setMetric] = useState<Metric>('gamma');
+  const [showRange, setShowRange] = useState(true);
+  const [showZeros, setShowZeros] = useState(false);
   const [nodes, setNodes] = useState(true);
 
   const [selected, setSelected] = useState<Selection | null>(null);
   const [locked, setLocked] = useState<ExposureResponse | null>(null);
   const scope = replay ? selected?.expiry : expiry;
+  const client = useQueryClient();
+  const prefetch = useCallback(
+    (point: Selection) => {
+      void client.prefetchQuery(surfaceQuery(model, point.expiry, point.at, venue));
+    },
+    [client, model, venue],
+  );
   const query = useQuery({
-    queryKey: ['btc-exposure', model, scope, selected?.at, replay ? 'recorded' : venue],
+    ...surfaceQuery(model, scope ?? 'nearest', selected?.at, venue),
     enabled: !replay || !!selected,
-    gcTime: replay ? 15000 : 300000,
+
     refetchOnWindowFocus: !replay,
     placeholderData: (prev) =>
       locked && selected && prev?.replay && prev.observedAt < selected.at ? prev : undefined,
-    queryFn: async () =>
-      ExposureResponseSchema.parse(
-        await fetchJson<unknown>(
-          '/exposure-surface?model=' +
-            model +
-            '&expiry=' +
-            scope +
-            (selected ? '&at=' + selected.at : '&venues=' + venue),
-        ),
-      ),
     refetchInterval: replay ? false : 4000,
     retry: 1,
   });
@@ -284,6 +382,22 @@ export default function ExposureView() {
     refetchInterval: 30000,
   });
   const data = query.data;
+  const { spot: liveSpot, bars } = useMemo(
+    () =>
+      replay
+        ? { spot: null, bars: data?.replay?.candles ?? [] }
+        : liveCandles(history.data ?? [], stream, Date.now(), history.dataUpdatedAt),
+    [replay, data, history.data, history.dataUpdatedAt, stream, query.dataUpdatedAt],
+  );
+  const spot = liveSpot ?? data?.referenceSpot ?? null;
+  const range = useMemo(
+    () => (data ? impliedRange(spot, data.atmIv, data.expiryTs - data.observedAt) : null),
+    [data, spot],
+  );
+  const channel = useMemo(
+    () => (data && showRange ? priceChannel(data, bars) : []),
+    [data, showRange, bars],
+  );
   useEffect(() => {
     if (query.isError) setLocked(null);
   }, [query.isError]);
@@ -294,6 +408,7 @@ export default function ExposureView() {
   const playback = replay ? (
     <Replay
       current={selected}
+      prefetch={prefetch}
       select={setSelected}
       ready={!!data && !query.isPlaceholderData && !query.isFetching}
       playing={!!locked}
@@ -369,6 +484,14 @@ export default function ExposureView() {
       <button aria-pressed={nodes} onClick={() => setNodes(!nodes)}>
         Node lines
       </button>
+      <button aria-pressed={showRange} onClick={() => setShowRange(!showRange)}>
+        ±1σ channel
+      </button>
+      {nodes && model !== 'gross' && (
+        <button aria-pressed={showZeros} onClick={() => setShowZeros(!showZeros)}>
+          Zero lines
+        </button>
+      )}
       <button aria-label="Pan down" onClick={() => setCenter(Math.max(zoom, center - zoom / 2))}>
         ↓
       </button>
@@ -421,17 +544,15 @@ export default function ExposureView() {
   const col = columns[index]!,
     cell = col.cells[row];
   const inspect = (i: number, r: number) => setCursor([i, r]);
-  const newest = stream.at(-1);
-  const liveSpot =
-    !replay && newest && Date.now() - newest.received < 10000 ? newest.bar.close : null;
-  const liveBars = [
-    ...(history.data ?? []).filter((bar) => !stream.some((s) => s.bar.timestamp === bar.timestamp)),
-    ...stream.map((s) => s.bar),
-  ];
   const props = {
     data,
     locked,
-    bars: replay ? (data.replay?.candles ?? []) : liveBars,
+    bars,
+    range,
+    showRange,
+    showZeros,
+    channel,
+    spot,
     low,
     high,
     index,
@@ -525,6 +646,16 @@ export default function ExposureView() {
             <section className={s.book}>
               <header>{gross ? 'OI' : 'Est. net'} · BTC</header>
               <div className={s.field}>
+                {showRange && range && (
+                  <div
+                    className={s.band}
+                    style={{
+                      top:
+                        ((prices[high]! - range[1]) / (prices[high]! - prices[low]!)) * 100 + '%',
+                      height: ((range[1] - range[0]) / (prices[high]! - prices[low]!)) * 100 + '%',
+                    }}
+                  />
+                )}
                 {col.activeContracts > 0 &&
                   data.positions.map((p) => (
                     <i
@@ -566,11 +697,14 @@ export default function ExposureView() {
             {cell?.flowShare != null && <span>Flow {(cell.flowShare * 100).toFixed(0)}%</span>}
           </div>
           <div className={s.info}>
-            Left · {replay ? 'recorded exposure and ' : ''}1m spot candles　|　Right · scenarios
-            with fixed IV and positions.{' '}
+            Left ·{' '}
+            {data.replay?.history.length || data.history?.length ? 'recorded exposure and ' : ''}1m
+            spot candles　|　Right · scenarios with fixed IV and positions.{' '}
             {nodes && !gross
-              ? 'White curves mark zero crossings. Gold marks peaks. Green and cyan mark Gamma and Charm troughs. '
+              ? 'Gamma peaks are green and troughs yellow. Charm peaks are gold and troughs cyan. '
               : ''}
+            {showRange && 'Blue lines follow ±1σ to expiry using recorded IV. '}
+            {showZeros && nodes && !gross && 'White lines mark zero crossings. '}
             {columns.some((c) => c.underResolved)
               ? 'Narrow peaks may be missed near expiry. Nodes hidden there. '
               : ''}
@@ -578,7 +712,7 @@ export default function ExposureView() {
           </div>
         </>
       )}
-      <ExposurePanels data={data} key={data.expiry} />
+      <ExposurePanels data={data} range={range} key={data.expiry} />
     </div>
   );
 }

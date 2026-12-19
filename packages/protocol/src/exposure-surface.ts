@@ -28,6 +28,7 @@ const cell = z.object({
   hedgeUsdPerHour: number.nullable(),
   flowShare: number.nullable(),
 });
+const history = z.array(z.object({ time: number, cells: z.array(cell.nullable()) })).max(12);
 export const ExposureTimelineSchema = z.array(
   z.object({ observedAt: number.int().positive(), expiry: z.string().date() }),
 );
@@ -37,10 +38,11 @@ export const ExposureResponseSchema = z
     expiry: z.string().date(),
     expiryTs: number,
     expiries: z.array(z.string().date()),
+    history: history.optional(),
     replay: z
       .object({
         candles: ExposureCandlesSchema,
-        history: z.array(z.object({ time: number, cells: z.array(cell.nullable()) })),
+        history,
       })
       .optional(),
     flow: ExposureFlowSchema.optional(),

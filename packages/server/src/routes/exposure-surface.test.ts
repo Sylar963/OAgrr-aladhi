@@ -1,3 +1,4 @@
+import { exposureArchive } from '../exposure-recorder.js';
 import { ExposureSource } from '../exposure-source.js';
 import Fastify from 'fastify';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -15,6 +16,7 @@ vi.mock('@oggregator/core', async (importOriginal) => ({
 }));
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 it('coalesces requests, isolates models and rolls the nearest expiry without a DB', async () => {
@@ -56,7 +58,7 @@ it('coalesces requests, isolates models and rolls the nearest expiry without a D
       exchangeSymbol: 'put',
       right: 'put',
       greeks: { markIv: null },
-      quote: { timestamp: 0, indexPriceUsd: null, underlyingPriceUsd: null, openInterest: null },
+      quote: { timestamp: 0, indexPriceUsd: 0, underlyingPriceUsd: 0, openInterest: null },
     };
     return { ...chain, contracts: { c, empty } };
   });
@@ -67,11 +69,28 @@ it('coalesces requests, isolates models and rolls the nearest expiry without a D
   try {
     const get = async (model: string) => app.inject('/exposure-surface?model=' + model);
     expect((await get('bad')).statusCode).toBe(400);
+    expect((await app.inject('/exposure-surface?at=1&venues=okx')).statusCode).toBe(400);
+    expect((await app.inject('/exposure-surface?at=' + (Date.now() + 1))).statusCode).toBe(404);
+    const recorded = await source.snapshot('all', '2026-12-19');
+    const observedAt = Date.now() - 300000;
+    const saved = {
+      ...recorded,
+      observedAt,
+      chainAsOf: observedAt,
+      contracts: recorded.contracts.map((c) => ({ ...c, quoteTs: observedAt })),
+    };
+    vi.spyOn(exposureArchive, 'timeline').mockResolvedValue([{ observedAt, expiry: saved.expiry }]);
+    vi.spyOn(exposureArchive, 'readAt').mockResolvedValue(saved);
     const replies = await Promise.all(Array.from({ length: 10 }, () => get('conventional')));
     const data = ExposureResponseSchema.parse(replies[0]!.json());
     expect(data.positions[0]?.btc).toBe(4);
+    expect(data.history?.[0]?.time).toBe(observedAt);
+    expect(data.history?.[0]?.cells[40]?.gexUsdPerPct).toBeGreaterThan(0);
     expect(data.coverage?.find((c) => c.venue === 'okx')).toMatchObject({
-      total: 2, usable: 1, stale: 1, status: 'included',
+      total: 2,
+      usable: 1,
+      stale: 1,
+      status: 'included',
     });
     expect(data.coverage?.filter((c) => c.status === 'included').map((c) => c.venue)).toEqual([
       'deribit',
@@ -84,7 +103,11 @@ it('coalesces requests, isolates models and rolls the nearest expiry without a D
     expect(ExposureResponseSchema.parse((await get('flow')).json()).positions).toEqual([]);
     expect(fetchOptionChain).toHaveBeenCalledTimes(3);
     const okx = await app.inject('/exposure-surface?venues=okx&model=gross');
-    expect(ExposureResponseSchema.parse(okx.json()).positions[0]?.btc).toBe(1);
+    const single = ExposureResponseSchema.parse(okx.json());
+    expect(single.positions[0]?.btc).toBe(1);
+    expect(single.history?.[0]?.cells[40]?.gexUsdPerPct).toBeCloseTo(
+      data.history![0]!.cells[40]!.gexUsdPerPct / 4,
+    );
     vi.setSystemTime(expiryTs);
     expect(ExposureResponseSchema.parse((await get('gross')).json()).expiry).toBe('2026-12-20');
     expect(fetchOptionChain).toHaveBeenCalledTimes(7);

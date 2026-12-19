@@ -1,26 +1,22 @@
+import { ivDefaults, impliedRange } from './displayData';
 import { useState } from 'react';
 import type { ExposureResponse } from '@oggregator/protocol';
 import s from './Exposure.module.css';
 
-export function rangeAt(data: ExposureResponse, time: number) {
-  if (!data.referenceSpot || !data.atmIv || time < data.observedAt) return null;
-  const width = data.referenceSpot * data.atmIv * Math.sqrt((time - data.observedAt) / 31536000000);
-  return [data.referenceSpot - width, data.referenceSpot + width] as const;
-}
-
 const pct = (v: number | undefined) => (v == null ? '—' : (100 * v).toFixed(2) + '%');
 const signed = (n: number) => (n > 0 ? '+' : '') + n.toFixed(3);
 const utc = (n: number) => new Date(n).toISOString().slice(11, 16);
-export default function ExposurePanels({ data }: { data: ExposureResponse }) {
+export default function ExposurePanels({
+  data,
+  range,
+}: {
+  data: ExposureResponse;
+  range: ReturnType<typeof impliedRange>;
+}) {
   const { marks, flow } = data;
   const [chosen, setChosen] = useState(['', '']);
   const symbols = [...new Set(marks.flatMap((m) => Object.keys(m.ivs)))].sort();
-  const distance = (symbol: string) =>
-    Math.abs(Number(symbol.split('-').at(-2)) - (data.referenceSpot ?? 0));
-  const defaults = ['C', 'P'].map(
-    (right) =>
-      symbols.filter((k) => k.endsWith('-' + right)).sort((a, b) => distance(a) - distance(b))[0],
-  );
+  const defaults = ivDefaults(marks, data.referenceSpot);
   const pair = chosen.map((v, i) => (symbols.includes(v) ? v : (defaults[i] ?? symbols[i] ?? '')));
   const values = marks.flatMap((m) =>
     pair.map((k) => m.ivs[k]).filter((v): v is number => v != null),
@@ -32,8 +28,7 @@ export default function ExposurePanels({ data }: { data: ExposureResponse }) {
     y: 64 - (56 * (iv - min)) / Math.max(max - min, 0.0001),
   });
   const peak = Math.max(0.001, ...(flow?.buckets.map((b) => Math.abs(b.btc)) ?? []));
-  const end = data.columns.at(-1)!.time;
-  const range = rangeAt(data, end);
+  const end = data.expiryTs;
   return (
     <div className={s.support}>
       <section>
@@ -89,7 +84,7 @@ export default function ExposurePanels({ data }: { data: ExposureResponse }) {
       <section title="Spot ± spot × ATM IV × square root of elapsed years. Fixed annualized IV.">
         <strong>Implied range · 1σ</strong>
         <p>
-          ATM {pct(data.atmIv ?? undefined)} · {utc(end)} UTC
+          ATM {pct(data.atmIv ?? undefined)} · {data.expiry} {utc(end)} UTC
         </p>
         <b>
           {range
@@ -99,7 +94,7 @@ export default function ExposurePanels({ data }: { data: ExposureResponse }) {
               Math.round(range[1]).toLocaleString('en-US')
             : 'Unavailable'}
         </b>
-        <p>Dashed projection · fixed IV</p>
+        <p>Blue channel · to expiry</p>
       </section>
       <section title="Selected expiry · shared Flow tape. Missing trade IV or index uses the snapshot mark or spot. Identified blocks and combos excluded.">
         <strong>Taker delta · 5m buckets / 1h</strong>

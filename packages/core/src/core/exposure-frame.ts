@@ -2,6 +2,10 @@ import { ExposureFrameSchema } from '@oggregator/protocol';
 import type { BookLookup } from './dealer-book.js';
 import type { VenueOptionChain } from './types.js';
 
+function positive(value: number | null) {
+  return value !== null && Number.isFinite(value) && value > 0 ? value : null;
+}
+
 export function captureExposure(chain: VenueOptionChain, lookup: BookLookup, observedAt: number) {
   const contracts = Object.values(chain.contracts)
     .map((c) => {
@@ -15,12 +19,12 @@ export function captureExposure(chain: VenueOptionChain, lookup: BookLookup, obs
         right: c.right,
         expiryTs: c.expiryTs ?? Date.parse(c.expiry + 'T08:00:00Z'),
         expiryEstimated: c.expiryTs == null,
-        contractSize: c.contractSize,
-        quoteTs: q.timestamp === 0 ? null : q.timestamp,
-        spot: q.indexPriceUsd,
-        forward: q.underlyingPriceUsd,
-        markIv: c.greeks.markIv,
-        oi: q.openInterest,
+        contractSize: positive(c.contractSize),
+        quoteTs: Number.isSafeInteger(q.timestamp) ? positive(q.timestamp) : null,
+        spot: positive(q.indexPriceUsd),
+        forward: positive(q.underlyingPriceUsd),
+        markIv: positive(c.greeks.markIv),
+        oi: q.openInterest === 0 ? 0 : positive(q.openInterest),
         book: position ?? null,
       };
     })
@@ -49,11 +53,22 @@ export function auditExposure(frame: import('@oggregator/protocol').ExposureFram
     unmatched: rows.filter((c) => !c.book).length,
     staleQuotes:
       frame.coverage?.reduce((n, c) => n + c.stale, 0) ??
-      rows.filter((c) => !c.quoteTs || observedAt - c.quoteTs > 60000).length,
+      rows.filter((c) => !c.quoteTs || c.quoteTs > observedAt || observedAt - c.quoteTs > 60000)
+        .length,
     staleBooks: rows.filter((c) => c.book && observedAt - c.book.lastSnapshotTs > 1800000).length,
     usableOiBtc: rows.reduce(
       (n, c) =>
-        n + (c.markIv && c.spot && c.forward && c.contractSize && c.oi ? c.contractSize * c.oi : 0),
+        n +
+        (c.quoteTs &&
+        c.quoteTs <= observedAt &&
+        observedAt - c.quoteTs <= 60000 &&
+        c.markIv &&
+        c.spot &&
+        c.forward &&
+        c.contractSize &&
+        c.oi
+          ? c.contractSize * c.oi
+          : 0),
       0,
     ),
   };

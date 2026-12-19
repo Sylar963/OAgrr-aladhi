@@ -2,6 +2,12 @@ import type { ExposureResponse } from '@oggregator/protocol';
 
 type Point = { time: number; price: number };
 type Kind = 'peaks' | 'troughs' | 'crossings';
+export function nodeColor(metric: 'gamma' | 'charm', kind: Kind) {
+  if (kind === 'crossings') return '#e5f1ffad';
+  if (metric === 'gamma') return kind === 'peaks' ? '#6dffbc' : '#ffda4f';
+  return kind === 'peaks' ? '#ffd16e' : '#73eaff';
+}
+
 type Path = { kind: Kind; points: Point[] };
 
 function nearest(prices: number[], target: number, limit: number) {
@@ -25,9 +31,20 @@ export function nodePaths(
   const step = prices[1]! - prices[0]!;
   for (const kind of ['crossings', 'peaks', 'troughs'] as const) {
     let previous: number[] = [];
+    let previousDirections: number[] = [];
     let active: Path[] = [];
     for (const col of columns) {
       const levels = col.underResolved ? [] : (col.nodes?.[metric][kind] ?? []);
+      const directions =
+        kind === 'crossings'
+          ? levels.map((price) => {
+              const above = prices.findIndex((p) => p > price);
+              const cell = col.cells[above];
+              return Math.sign(
+                (metric === 'gamma' ? cell?.gexUsdPerPct : cell?.charmBtcPerHour) ?? 0,
+              );
+            })
+          : [];
       const current = levels.map((price) => {
         if (kind === 'crossings') return price;
         const i = prices.indexOf(price);
@@ -49,7 +66,9 @@ export function nodePaths(
         if (
           path &&
           last &&
+          col.time > last.time &&
           col.time - last.time <= 300000 &&
+          directions[i] === previousDirections[j] &&
           nearest(current, last.price, 1.5 * step) === i
         ) {
           path.points.push(point);
@@ -60,6 +79,7 @@ export function nodePaths(
         return next;
       });
       previous = current;
+      previousDirections = directions;
     }
   }
   return paths.filter((path) => path.points.length > 1);

@@ -286,3 +286,10 @@
 .venues span[data-active="true"] b {
   color: #71e1c4;
 }
+.band {
+  position: absolute;
+  inset-inline: 5%;
+  background: #75bfff14;
+  border-block: 1px solid #78bcff94;
+  pointer-events: none;
+}
